@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!helper/
+!helper/**
+helper/**/__pycache__
+helper/**/*.pyc
+!tests/
+!tests/*.py

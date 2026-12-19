@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>USTC Qoder Helper</title>
+    <link rel="stylesheet" href="/static/style.css" />
+    <link rel="icon" href="/static/logo.svg" />
+    <script defer src="/static/app.js"></script>
+  </head>
+  <body>
+    <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24">
+        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+        <circle cx="12" cy="12" r="3" />
+      </symbol>
+      <symbol id="i-hidden" viewBox="0 0 24 24">
+        <path d="m3 3 18 18M10 5.2A10 10 0 0 1 12 5c6.5 0 10 7 10 7a18 18 0 0 1-3 4M6 7a18 18 0 0 0-4 5s3.5 7 10 7a11 11 0 0 0 5-1M10 10a3 3 0 0 0 4 4"/>
+      </symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></symbol>
+      <symbol id="i-ext" viewBox="0 0 24 24">
+        <path d="M14 4h6v6m0-6L10 14m0-9H5a1 1 0 0 0-1 1v13q0 1 1 1h13q1 0 1-1v-5" />
+      </symbol>
+      <symbol id="i-exit" viewBox="0 0 24 24">
+        <path d="M10 4H5q-1 0-1 1v14q0 1 1 1h5m5-13 5 5-5 5m-6-5h11" />
+      </symbol>
+      <symbol id="i-grid" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="7" height="7" rx="1.5" />
+        <rect x="14" y="3" width="7" height="7" rx="1.5" />
+        <rect x="3" y="14" width="7" height="7" rx="1.5" />
+        <rect x="14" y="14" width="7" height="7" rx="1.5" />
+      </symbol>
+      <symbol id="i-history" viewBox="0 0 24 24">
+        <path d="M3 11a9 9 0 1 1 2 7m-2-7V5m0 6h5m4-4v5l3 2" />
+      </symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24">
+        <path d="M4 6h8m4 0h4M4 12h2m4 0h10M4 18h10m4 0h2" />
+        <circle cx="14" cy="6" r="2" />
+        <circle cx="8" cy="12" r="2" />
+        <circle cx="16" cy="18" r="2" />
+      </symbol>
+      <symbol id="i-sync" viewBox="0 0 24 24">
+        <path d="M3 10a9 9 0 0 1 16-4l2 3M3 15l2 3a9 9 0 0 0 16-4M21 4v5h-5M3 20v-5h5" />
+      </symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l3 2" />
+      </symbol>
+      <symbol id="i-gift" viewBox="0 0 24 24">
+        <path
+          d="M4 11v10h16V11M2 7h20v4H2zM12 7v14M12 7C12-1 2 2 6 6c1 1 4 1 6 1Zm0 0c0-8 10-5 6-1-1 1-4 1-6 1Z"
+        />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 13 5 5L20 6" /></symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24">
+        <rect x="3" y="5" width="18" height="16" rx="2" />
+        <path d="M7 3v4m10-4v4M3 10h18M8 15l2 2 5-4" />
+      </symbol>
+      <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 10-13h-8z" /></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 11v5m0-9v.2" />
+      </symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24">
+        <rect x="4" y="10" width="16" height="11" rx="2" />
+        <path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2" />
+      </symbol>
+      <symbol id="i-user" viewBox="0 0 24 24">
+        <circle cx="12" cy="8" r="4" />
+        <path d="M4 21a8 7 0 0 1 16 0" />
+      </symbol>
+      <symbol id="i-card" viewBox="0 0 24 24">
+        <rect x="2" y="5" width="20" height="14" rx="2" />
+        <path d="M2 10h20M6 15h3" />
+      </symbol>
+      <symbol id="i-wifi" viewBox="0 0 24 24">
+        <path d="M2 8a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0m-11 4a6 6 0 0 1 8 0m-4 4h.1" />
+      </symbol>
+    </svg>
+    <section id="login" hidden>
+      <div class="entrance">
+        <div class="cover">
+          <div class="brand"><img src="/static/logo.svg" alt="" />Qoder Helper</div>
+          <div class="cover-title">
+            <small>USTC / TOKENWORKS</small>
+            <h1>Qoder 积分助手</h1>
+            <p>查看额度、跟踪任务，按账号管理积分领取。</p>
+          </div>
+          <div class="art" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        </div>
+        <form id="signin">
+          <h2>登录管理面板</h2>
+          <p>使用助手的管理口令登录。</p>
+          <label
+            >管理口令<input
+              type="password"
+              name="password"
+              required
+              autocomplete="current-password"
+              placeholder="请输入管理口令"
+              maxlength="1024"
+          /></label>
+          <p class="error" role="alert"></p>
+          <button class="primary wide">
+            登 录 <svg><use href="#i-arrow" /></svg>
+          </button>
+          <details>
+            <summary>如何获取管理口令？</summary>
+            未配置 ADMIN_PASSWORD 时，在项目目录运行
+            <code>docker compose exec helper cat /data/admin-token</code>。本地运行可查看
+            data/admin-token。
+          </details>
+        </form>
+      </div>
+    </section>
+    <div id="panel" hidden>
+      <header>
+        <div class="wrapper top">
+          <div class="brand"><img alt="" src="/static/logo.svg" />Qoder Helper</div>
+          <nav>
+            <button data-do="tab" data-value="board">
+              <svg><use href="#i-grid" /></svg>任务看板</button
+            ><button data-do="tab" data-value="events">
+              <svg><use href="#i-history" /></svg>操作记录
+            </button>
+          </nav>
+          <div class="toplinks">
+            <a href="https://tokenworks.ustc.edu.cn/qoder/" target="_blank" rel="noopener noreferrer"
+              >词元工坊<svg><use href="#i-ext" /></svg
+            ></a>
+            <button aria-label="退出管理面板" title="退出管理面板" data-do="logout">
+              <svg><use href="#i-exit" /></svg>
+            </button>
+          </div>
+        </div>
+      </header>
+      <div class="wrapper layout">
+        <aside id="side"></aside>
+        <main id="main"></main>
+      </div>
+    </div>
+    <dialog id="modal" aria-labelledby="modalTitle"></dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

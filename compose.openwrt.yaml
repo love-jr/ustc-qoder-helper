@@ -1,0 +1,31 @@
+services:
+  helper:
+    image: ghcr.io/mskkjxjs/ustc-qoder-helper:0.2.0
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${PORT:-52426}:52426"
+    environment:
+      TZ: Asia/Shanghai
+      TLS_MODE: "${TLS_MODE:-auto}"
+      TLS_HOSTS: "${TLS_HOSTS:-}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      ENCRYPTION_KEY: "${ENCRYPTION_KEY:-}"
+      HOME: /tmp
+    volumes:
+      - helper-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=192m
+    shm_size: 256mb
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "2m"
+        max-file: "2"
+volumes:
+  helper-data:
