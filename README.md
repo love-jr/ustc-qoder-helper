@@ -24,7 +24,7 @@ docker compose ps
 
 ### 从 v0.2.x 升级
 
-保留原有数据卷、外部加密密钥和端口配置，将镜像更新为 `ghcr.io/mskkjxjs/ustc-qoder-helper-openwrt:0.3.0`。移除旧的 `TLS_*` 和 `ADMIN_PASSWORD` 配置后执行 `docker compose up -d`，访问地址改用 `http://`。旧证书和口令文件不再读取，无需删除数据目录。新版本提供滚动标签 `:http`，已部署的 `:latest` 保留 v0.2.2，避免自动更新时意外取消访问验证。
+保留原有数据卷、外部加密密钥和端口配置，将镜像更新为 `ghcr.io/mskkjxjs/ustc-qoder-helper-openwrt:0.3.0`。移除旧的 `TLS_*` 和 `ADMIN_PASSWORD` 配置后执行 `docker compose up -d`，访问地址改用 `http://`。旧证书和口令文件不再读取，无需删除数据目录。滚动标签 `:latest` 也提供相同的 HTTP 免登录版。
 
 ### DPanel 自定义数据目录
 

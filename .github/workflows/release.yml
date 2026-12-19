@@ -3,6 +3,11 @@ on:
   push:
     tags: ['v*.*.*']
   workflow_dispatch:
+    inputs:
+      sync_latest:
+        description: Point latest to the published multi-architecture image for this version
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,7 +17,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  sync-latest:
+    if: github.event_name == 'workflow_dispatch' && inputs.sync_latest && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Publish latest from the current release without rebuilding
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          test "$(gh release view --json tagName -q .tagName)" = "v$version"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-openwrt"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$image:latest" "$image:$version"
+          docker buildx imagetools inspect "$image:latest"
+
   build:
+    if: ${{ !inputs.sync_latest }}
     name: Build and test ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -123,7 +151,6 @@ jobs:
             docker push "$image:$version-$arch"
             docker image rm "$image:$version"
           done
-          # Keep legacy automatic updates from silently removing dashboard authentication.
-          docker buildx imagetools create -t "$image:$version" -t "$image:http" \
+          docker buildx imagetools create -t "$image:$version" -t "$image:latest" \
             "$image:$version-amd64" "$image:$version-arm64"
           docker buildx imagetools inspect "$image:$version"
