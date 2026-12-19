@@ -134,8 +134,9 @@ async def test_entire_flow(tmp_path, monkeypatch):
             errors = []
             page.on("pageerror", lambda error: errors.append(error.name))
             await page.goto(url)
-            await page.fill("#signin input", app.state.helper.store.admin)
-            await page.click("#signin button")
+            await expect(page.locator("#signin, [data-do=logout]")).to_have_count(0)
+            await expect(page.locator("main h2")).to_have_text("添加第一个科大账号")
+            assert not await page.context.cookies()
             await page.click("main [data-do=add]")
             await page.fill("dialog [name=username]", "demo01")
             password = page.locator("#ustc-password")

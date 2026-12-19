@@ -2,6 +2,8 @@
 
 为[中国科大词元工坊的 Qoder 共享额度](https://tokenworks.ustc.edu.cn/qoder/)提供多账号任务看板、额度检查和积分领取。项目使用 Python、FastAPI、Playwright Chromium 和 SQLite，前端静态文件随镜像部署，无需单独启动前端服务。
 
+**从 v0.3.0 起，看板只提供 HTTP，打开即可管理所有账号。** 能访问端口的人可以查看任务、领取积分、更改设置和移除账号。HTTP 会明文传输你输入的密码和验证码。请通过防火墙或反向代理限制访问。助手访问科大网站仍使用 HTTPS，统一认证流程保持不变。
+
 ## OpenWrt 部署
 
 GitHub Actions 分别在 x86_64 和 ARM64 上构建、运行测试并发布镜像。容器只包含运行时依赖和 Chromium Headless Shell。镜像名为 `ghcr.io/mskkjxjs/ustc-qoder-helper-openwrt`，Compose 固定发布版本。无需 Docker Hub 账号。首次使用请确认 OpenWrt 的 Docker 数据目录在空间充足的存储设备上，且能够访问学校网站。
@@ -14,15 +16,27 @@ cd ustc-qoder-helper
 wget -O compose.yaml https://github.com/mskkjxjs/ustc-qoder-helper/releases/latest/download/compose.yaml
 docker compose up -d
 docker compose ps
-docker compose exec helper python -m helper.server fingerprint
-docker compose exec helper cat /data/admin-token
 ```
 
-通过 `https://公网IP或域名:52426` 访问。IPv6 地址用方括号包围，例如 `https://[2001:db8::10]:52426`。管理口令是最后一条命令输出的随机值，也可以提前设置 `ADMIN_PASSWORD`。它与科大统一认证密码相互独立。
+在浏览器打开 `http://路由器地址:52426`，直接进入任务看板。IPv6 地址需要方括号，例如 `http://[2001:db8::10]:52426`。Compose 默认监听所有地址，应用不会修改路由器防火墙。
 
-Compose 在宿主机所有地址发布 TCP 52426。使用公网访问时，需要有可达的公网地址，配置 OpenWrt 防火墙允许访问对应端口，存在上级 NAT 时还需配置端口转发。容器不会修改路由器防火墙。运营商级 NAT 环境可使用已有的 IPv6 或穿透服务。
+如需 HTTPS，可在反向代理终止 TLS，将根路径转发到上述 HTTP 地址，并保留外部请求的 Host（含非标准端口）。Nginx 可设置 `proxy_set_header Host $http_host;`。需要访问控制时，在反代或防火墙限制直连端口。
 
-默认启用 HTTPS。首次启动会在数据卷生成自签名证书，浏览器默认不信任它。请通过可信管理通道核对上述 SHA-256 指纹后再登录。有固定域名或地址时，可以在首次启动前把 `TLS_HOSTS=router.example.org,192.0.2.10` 写入同目录的 `.env`，换成实际地址。更改地址列表会重新生成证书。已有反向代理和证书的用户可以设置 `TLS_MODE=off`，将明文 HTTP 限制在受保护的后端网络中，代理需保留原始 Host。需要使用自己的证书时设置 `TLS_MODE: custom`，只读挂载证书和私钥，在 Compose 的 environment 中分别指定 `TLS_CERT_FILE` 和 `TLS_KEY_FILE`，并确保容器用户 UID 1000 可读。
+### 从 v0.2.x 升级
+
+保留原有数据卷、外部加密密钥和端口配置，将镜像更新为 `ghcr.io/mskkjxjs/ustc-qoder-helper-openwrt:0.3.0`。移除旧的 `TLS_*` 和 `ADMIN_PASSWORD` 配置后执行 `docker compose up -d`，访问地址改用 `http://`。旧证书和口令文件不再读取，无需删除数据目录。新版本提供滚动标签 `:http`，已部署的 `:latest` 保留 v0.2.2，避免自动更新时意外取消访问验证。
+
+### DPanel 自定义数据目录
+
+默认命名卷可直接使用。如果改为挂载宿主机目录到 `/data`，请让容器用户（UID 和 GID 均为 1000）有读写权限。若启动日志提示 `PermissionError`，可在宿主机执行以下命令。将示例路径改为这个服务专用的数据目录。
+
+```sh
+dir=/mnt/storage/ustc-qoder-helper
+mkdir -p "$dir"
+chown 1000:1000 "$dir"
+chmod 700 "$dir"
+docker compose up -d
+```
 
 ### 离线导入或 GHCR 无法拉取时
 
@@ -47,9 +61,9 @@ docker compose up -d --no-build
 
 1. 点击「添加账号」，输入本人的学工号或 GID、统一认证密码，可选填备注。首次输入可切换明文，提交或取消后清空输入框。保存后 WebUI 只显示保存状态，密码可以替换或移除，不能回显。建议先保留手动领取，核对站点数据后再开启自动领取。
 2. 如需二次认证，点击「获取验证码」，在 WebUI 输入短信验证码并提交。验证码不入库。是否在学校统一认证中心信任该设备由本人选择。只有在自己管理的设备上才建议勾选。
-3. 自动检查遇到短信验证会暂停该账号，不会自动发短信。登录管理面板后点击「短信验证」继续。验证页等待 10 分钟，重启服务或超时后请重新同步。
+3. 自动检查遇到短信验证会暂停该账号，不会自动发短信。在看板点击「短信验证」继续。验证页等待 10 分钟，重启服务或超时后请重新同步。
 4. 每个账号有独立的浏览器上下文、加密会话和策略。勾选「加密保存密码」后，会话失效时可用密码重新登录。不保存密码时，会先尝试复用会话，需要密码时暂停等待输入。学校仍可能要求再次验证。
-5. 在「账号设置」可以更改备注、更新或移除密码、暂停定时检查、开启自动领取，或从助手移除该账号。更新密码不会修改学校密码，已有的有效会话会继续使用。退出管理面板不会暂停后台检查。
+5. 在「账号设置」可以更改备注、更新或移除密码、暂停定时检查、开启自动领取，或从助手移除该账号。更新密码不会修改学校密码，已有的有效会话会继续使用。关闭网页不会暂停后台检查。
 
 ## 判断和领取规则
 
@@ -69,9 +83,6 @@ docker compose up -d --no-build
 | 配置 | 用途 |
 | --- | --- |
 | `PORT` | 宿主机 TCP 端口，默认 52426 |
-| `TLS_MODE` | 默认 `auto`，也支持自备证书的 `custom` 和明文 HTTP 的 `off` |
-| `TLS_HOSTS` | 用逗号分隔的域名或 IP，供自签名证书使用 |
-| `ADMIN_PASSWORD` | 管理面板口令，至少 12 位。默认自动生成并保存在 `/data/admin-token` |
 | `ENCRYPTION_KEY` | Fernet 密钥，默认自动生成到 `/data/master.key`。设置外部密钥后请独立备份 |
 | `DATA_DIR` | 本地运行时的数据目录，默认 `./data`。镜像内固定使用 `/data` |
 | `BROWSER_CHANNEL` | 本地调试时可指定已安装的浏览器通道，Windows 默认 `msedge`，Linux 默认 Playwright Chromium |
@@ -82,9 +93,9 @@ docker compose up -d --no-build
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Compose 使用命名卷 `helper-data`。升级时请在同一目录替换为新版 Compose 文件，并运行 `docker compose up -d`，停止请运行 `docker compose down`。删除数据卷会清除账号、会话和密钥。备份时停止服务，完整备份数据目录及外部密钥。默认密钥和数据库位于同一卷，掌握该卷读取权限的人可以解密账号数据。不要公开数据目录、管理口令或 `.env`。
+Compose 使用命名卷 `helper-data`。升级时保留已有挂载，更新 Compose 中的镜像版本，运行 `docker compose up -d`，停止请运行 `docker compose down`。删除数据卷会清除账号、会话和密钥。备份时停止服务，完整备份数据目录及外部密钥。默认密钥和数据库位于同一卷，掌握该卷读取权限的人可以解密账号数据。不要公开数据目录或 `.env`。
 
-一个管理口令可以管理所有账号。公开访问请使用 HTTPS。仅运行单副本和单个 Uvicorn worker，以免重复调度或丢失等待中的登录验证。
+仅运行单副本和单个 Uvicorn worker，以免重复调度或丢失等待中的登录验证。
 
 ```sh
 docker compose logs --tail 80 helper
@@ -103,7 +114,7 @@ uv run playwright install --with-deps --only-shell chromium
 uv run uvicorn helper.main:app --host 127.0.0.1 --port 52426 --no-access-log
 ```
 
-本地管理口令保存在 `data/admin-token`。本地数据目录与 Docker 命名卷彼此独立。请避免为同一账号同时启用多个实例的自动领取。
+本地看板地址为 `http://127.0.0.1:52426`。本地数据目录与 Docker 命名卷彼此独立。请避免为同一账号同时启用多个实例的自动领取。
 
 ```sh
 uv run pytest -q

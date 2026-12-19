@@ -7,9 +7,6 @@ services:
     ports:
       - "${PORT:-52426}:52426"
     environment:
-      TLS_MODE: "${TLS_MODE:-auto}"
-      TLS_HOSTS: "${TLS_HOSTS:-}"
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       TZ: Asia/Shanghai
     volumes:

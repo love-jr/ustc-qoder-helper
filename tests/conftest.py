@@ -45,4 +45,3 @@ def snapshot():
 @pytest.fixture(autouse=True)
 def isolate_secrets(monkeypatch):
     monkeypatch.delenv("ENCRYPTION_KEY", raising=False)
-    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)

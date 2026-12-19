@@ -1,11 +1,7 @@
-"""Single-admin, same-origin JSON API and locally hosted dashboard."""
+"""Same-origin JSON API and locally hosted dashboard."""
 
 import asyncio
-import hmac
 import os
-import secrets
-import time
-from collections import deque
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
@@ -20,16 +16,10 @@ from .service import ActionError, Helper
 from .store import Store
 
 STATIC = Path(__file__).with_name("static")
-COOKIE = "qoder_admin"
-TTL = 12 * 3600
 
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True, allow_inf_nan=False)
-
-
-class Login(Input):
-    password: SecretStr = Field(max_length=1024)
 
 
 class Settings(Input):
@@ -66,9 +56,6 @@ def error(message: str, code: int):
 
 
 def create_app(directory: Path | None = None, portal=None, schedule=True):
-    sessions: dict[str, float] = {}
-    failures: deque[float] = deque()
-
     @asynccontextmanager
     async def lifespan(app):
         nonlocal helper
@@ -85,7 +72,6 @@ def create_app(directory: Path | None = None, portal=None, schedule=True):
                     await worker
             await helper.close()
             store.close()
-            sessions.clear()
 
     helper: Helper | None = None
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -100,25 +86,20 @@ def create_app(directory: Path | None = None, portal=None, schedule=True):
 
     @app.middleware("http")
     async def security(request: Request, call_next):
-        if request.url.path.startswith("/api/"):
-            if request.method != "GET":
-                origin = request.headers.get("origin", "")
-                host = request.headers.get("host")
-                if (
-                    request.headers.get("x-qoder-ui") != "1"
-                    or origin
-                    and origin not in (f"https://{host}", f"http://{host}")
-                ):
-                    return error("请从同一站点操作", 403)
-                if request.headers.get("content-type", "").split(";")[0] != "application/json":
-                    return error("仅支持 JSON", 415)
-                length = request.headers.get("content-length", "")
-                if not length.isdigit() or int(length) > 8192:
-                    return error("请求大小不符合限制", 413)
-            if request.url.path != "/api/login":
-                token = request.cookies.get(COOKIE, "")
-                if sessions.get(token, 0) <= time.monotonic():
-                    return error("请登录管理面板", 401)
+        if request.url.path.startswith("/api/") and request.method != "GET":
+            origin = request.headers.get("origin", "")
+            host = request.headers.get("host")
+            if (
+                request.headers.get("x-qoder-ui") != "1"
+                or origin
+                and origin not in (f"https://{host}", f"http://{host}")
+            ):
+                return error("请从同一站点操作", 403)
+            if request.headers.get("content-type", "").split(";")[0] != "application/json":
+                return error("仅支持 JSON", 415)
+            length = request.headers.get("content-length", "")
+            if not length.isdigit() or int(length) > 8192:
+                return error("请求大小不符合限制", 413)
         response = await call_next(request)
         response.headers.update(
             {
@@ -137,42 +118,6 @@ def create_app(directory: Path | None = None, portal=None, schedule=True):
     @app.get("/healthz")
     async def health():
         return {"ok": True}
-
-    @app.post("/api/login")
-    async def login(body: Login, request: Request):
-        now = time.monotonic()
-        while failures and now - failures[0] > 60:
-            failures.popleft()
-        if len(failures) >= 8:
-            return error("尝试次数过多，请稍后再试", 429)
-        if not hmac.compare_digest(
-            body.password.get_secret_value().encode(), helper.store.admin.encode()
-        ):
-            failures.append(now)
-            return error("管理口令不正确", 401)
-        failures.clear()
-        for key, expires in list(sessions.items()):
-            if expires <= now:
-                sessions.pop(key)
-        if len(sessions) >= 32:
-            sessions.pop(next(iter(sessions)))
-        token = secrets.token_urlsafe(32)
-        sessions[token] = now + TTL
-        response = JSONResponse({"ok": True})
-        secure = request.url.scheme == "https" or request.headers.get("origin", "").startswith(
-            "https://"
-        )
-        response.set_cookie(
-            COOKIE, token, max_age=TTL, httponly=True, secure=secure, samesite="strict"
-        )
-        return response
-
-    @app.post("/api/logout")
-    async def logout(request: Request):
-        sessions.pop(request.cookies[COOKIE], None)
-        response = JSONResponse({"ok": True})
-        response.delete_cookie(COOKIE)
-        return response
 
     @app.get("/api/accounts")
     async def accounts():

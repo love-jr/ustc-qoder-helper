@@ -26,6 +26,7 @@ let accounts = [],
   sending = false,
   toastTimer;
 let lastFetch = 0;
+let loaded = false;
 const fmt = (t, full = false) =>
   !t
     ? "暂无"
@@ -43,19 +44,6 @@ function toast(msg) {
   $("#toast").hidden = false;
   toastTimer = setTimeout(() => ($("#toast").hidden = true), 4000);
 }
-function signOut() {
-  dialog.close();
-  accounts = [];
-  aid = "";
-  tab = "board";
-  category = "all";
-  $("#panel").hidden = true;
-  $("#login").hidden = false;
-  $("#main").replaceChildren();
-  $("#side").replaceChildren();
-  $("#signin").reset();
-  $("#signin input").focus();
-}
 async function api(path, body, method) {
   const r = await fetch("/api/" + path, {
     method: method || (body ? "POST" : "GET"),
@@ -64,7 +52,6 @@ async function api(path, body, method) {
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
-    if (r.status === 401 && path !== "login") signOut();
     throw Error(data.error || "服务异常，请稍后重试");
   }
   return data;
@@ -74,36 +61,19 @@ async function load(quiet = false) {
   try {
     const list = await api("accounts");
     if (stamp !== lastFetch || (quiet && (sending || dialog.open))) return;
-    if (quiet && JSON.stringify(list) === JSON.stringify(accounts)) return;
+    if (!Array.isArray(list)) throw Error("无法读取账号列表");
+    if (loaded && quiet && JSON.stringify(list) === JSON.stringify(accounts)) return;
     accounts = list;
     if (!current()) aid = accounts[0]?.id || "";
-    $("#panel").hidden = false;
-    $("#login").hidden = true;
+    loaded = true;
     render();
   } catch (e) {
-    if (!quiet && $("#login").hidden) {
-      signOut();
-      $("#signin .error").textContent = e.message;
-    }
+    if (stamp !== lastFetch || loaded) return;
+    $("#main").innerHTML = `<section class="card blank" role="alert">
+      <h2>暂时无法加载账号</h2><p>${h(e.message)}</p>
+      <button class="primary" data-do="retry">${icon("sync")}重试</button></section>`;
   }
 }
-$("#signin").onsubmit = async (e) => {
-  e.preventDefault();
-  const f = e.currentTarget,
-    button = f.querySelector("button");
-  f.querySelector(".error").textContent = "";
-  button.disabled = true;
-  try {
-    const request = api("login", { password: f.elements.password.value });
-    f.reset();
-    await request;
-    await load();
-  } catch (err) {
-    f.querySelector(".error").textContent = err.message;
-  } finally {
-    button.disabled = false;
-  }
-};
 function render() {
   const a = current();
   document
@@ -380,7 +350,7 @@ async function act(action, body = {}, method = "POST") {
       button.disabled = false;
       button.textContent = text;
     }
-    if (!$("#panel").hidden) render();
+    render();
   }
 }
 dialog.addEventListener("cancel", (e) => {
@@ -393,7 +363,7 @@ dialog.addEventListener("close", () => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) showEntry(false);
 });
-document.addEventListener("click", async (e) => {
+document.addEventListener("click", (e) => {
   const el = e.target.closest("button[data-do]");
   if (!el || sending) return;
   const { do: action, value } = el.dataset,
@@ -406,13 +376,8 @@ document.addEventListener("click", async (e) => {
       clearSecrets();
       dialog.close();
       break;
-    case "logout":
-      try {
-        await api("logout", {});
-        signOut();
-      } catch (err) {
-        toast(err.message);
-      }
+    case "retry":
+      load();
       break;
     case "select":
       aid = value;
@@ -424,6 +389,7 @@ document.addEventListener("click", async (e) => {
       render();
       break;
     case "tab":
+      if (!loaded) return;
       tab = value;
       render();
       break;
@@ -503,5 +469,5 @@ document.addEventListener("click", async (e) => {
 });
 load();
 setInterval(() => {
-  if (!document.hidden && !$("#panel").hidden && !sending && !dialog.open) load(true);
+  if (!document.hidden && !sending && !dialog.open) load(true);
 }, 12000);

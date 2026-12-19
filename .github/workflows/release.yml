@@ -52,12 +52,16 @@ jobs:
           }
           docker compose exec -T helper python -m helper.server health
           docker compose exec -T helper python - <<'PY'
+          from urllib.request import urlopen
           from playwright.sync_api import sync_playwright
+          with urlopen("http://127.0.0.1:52426/api/accounts", timeout=5) as response:
+              assert response.read() == b"[]"
           with sync_playwright() as pw:
               browser = pw.chromium.launch()
               page = browser.new_page()
-              page.set_content("<title>ready</title>")
-              assert page.title() == "ready"
+              page.goto("http://127.0.0.1:52426/")
+              page.locator("main [data-do=add]").wait_for(timeout=10000)
+              assert not page.context.cookies()
               browser.close()
           PY
           docker compose down --volumes
@@ -104,7 +108,7 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" release/* --verify-tag \
               --title "USTC Qoder Helper $GITHUB_REF_NAME" \
-              --notes "OpenWrt 部署请下载 compose.yaml。若不能直接拉取 GHCR 镜像，可按架构下载 tar.gz 并用 docker load 导入。安装说明见 README。"
+              --notes "本版改为 HTTP，面板无需口令，所有能访问端口的客户端都能管理账号。升级前请确认防火墙或反向代理的访问范围。OpenWrt 部署请下载 compose.yaml。若不能直接拉取 GHCR 镜像，可按架构下载 tar.gz 并用 docker load 导入。安装说明见 README。"
           fi
       - name: Publish both architectures to GHCR
         env:
@@ -119,6 +123,7 @@ jobs:
             docker push "$image:$version-$arch"
             docker image rm "$image:$version"
           done
-          docker buildx imagetools create -t "$image:$version" -t "$image:latest" \
+          # Keep legacy automatic updates from silently removing dashboard authentication.
+          docker buildx imagetools create -t "$image:$version" -t "$image:http" \
             "$image:$version-amd64" "$image:$version-arm64"
           docker buildx imagetools inspect "$image:$version"

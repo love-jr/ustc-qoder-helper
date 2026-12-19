@@ -36,12 +36,8 @@ select {
   color: inherit;
 }
 button,
-a,
-summary {
-  cursor: pointer;
-}
-button,
 a {
+  cursor: pointer;
   border: 0;
   background: transparent;
   display: inline-flex;
@@ -264,8 +260,7 @@ nav,
   gap: 15px;
 }
 .card,
-dialog,
-.entrance {
+dialog {
   background: white;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -281,56 +276,12 @@ dialog,
   width: 36px;
   height: 36px;
 }
-#login {
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: 28px 16px;
-  background: radial-gradient(ellipse at 22% 40%, #e0f0ed, transparent 56%), #f2f6f6;
-}
-.entrance {
-  width: min(900px, 100%);
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border: 0;
-  overflow: hidden;
-  box-shadow: 0 28px 90px -26px #16484129;
-  border-radius: 26px;
-}
-.cover,
 .meter {
   position: relative;
   background: linear-gradient(120deg, #0c3839, #105951);
   isolation: isolate;
   color: white;
   overflow: hidden;
-}
-.cover {
-  padding: 44px;
-  display: flex;
-  flex-direction: column;
-  min-height: 490px;
-}
-.cover .brand img {
-  border: 1px solid #aef7dd54;
-  border-radius: 12px;
-}
-.cover-title {
-  margin-top: 78px;
-}
-.cover-title small {
-  font-size: 11px;
-  letter-spacing: 2px;
-  color: #adf4d9;
-  font-weight: 700;
-}
-.cover h1 {
-  margin: 8px 0;
-  font-size: 35px;
-  letter-spacing: -1px;
-}
-.cover p {
-  color: #d1e6e3;
 }
 .art {
   position: absolute;
@@ -358,38 +309,6 @@ dialog,
 .art span:nth-child(4) {
   inset: 90px;
   background: linear-gradient(135deg, #bcf78e, #2ab395);
-}
-#signin {
-  align-self: center;
-  padding: 55px;
-  min-width: 0;
-}
-#signin h2 {
-  font-size: 24px;
-}
-#signin p:not(.error) {
-  margin: 8px 0 26px;
-}
-#signin button {
-  margin-top: 20px;
-  height: 45px;
-}
-details {
-  font-size: 12px;
-  color: var(--sub);
-  margin-top: 22px;
-  overflow-wrap: anywhere;
-}
-summary {
-  color: var(--green);
-  margin-bottom: 6px;
-}
-code {
-  display: block;
-  background: var(--bg);
-  margin: 5px 0;
-  border-radius: 6px;
-  padding: 6px 10px;
 }
 .wrapper {
   width: min(1180px, 94%);
@@ -426,8 +345,7 @@ nav button:not(:disabled):hover {
   margin-left: auto;
   gap: 18px;
 }
-.toplinks a,
-.toplinks button {
+.toplinks a {
   font-weight: 400;
   color: var(--sub);
   font-size: 13px;
@@ -437,9 +355,6 @@ nav button:not(:disabled):hover {
 }
 .toplinks a svg {
   width: 15px;
-}
-.toplinks button {
-  padding: 8px;
 }
 .layout {
   margin: 32px auto 64px;
@@ -968,31 +883,6 @@ dialog .divider {
   }
 }
 @media (max-width: 700px) {
-  .entrance {
-    grid-template-columns: 1fr;
-    max-width: 440px;
-  }
-  .cover {
-    min-height: 185px;
-    padding: 25px;
-  }
-  .cover-title {
-    margin-top: 26px;
-  }
-  .cover-title small {
-    display: none;
-  }
-  .cover h1 {
-    font-size: 24px;
-  }
-  .cover .art {
-    width: 235px;
-    height: 235px;
-    opacity: 0.55;
-  }
-  #signin {
-    padding: 28px 25px;
-  }
   .wrapper {
     width: 92%;
   }

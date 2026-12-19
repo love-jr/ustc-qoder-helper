@@ -72,11 +72,6 @@ class Account:
 class Store:
     def __init__(self, directory: Path):
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.admin = os.getenv("ADMIN_PASSWORD") or private_file(
-            directory / "admin-token", secrets.token_urlsafe(22)
-        )
-        if len(self.admin) < 12:
-            raise ValueError("管理口令至少需要 12 位，请检查 ADMIN_PASSWORD 或 admin-token")
         key = os.getenv("ENCRYPTION_KEY")
         database = directory / "accounts.sqlite3"
         if not key:
