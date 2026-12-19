@@ -1,4 +1,6 @@
 FROM python:3.12-slim-bookworm AS base
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 libstdc++6 \
+    && rm -rf /var/lib/apt/lists/*
 
 FROM base AS deps
 WORKDIR /app
@@ -6,7 +8,7 @@ COPY pyproject.toml uv.lock ./
 ENV PLAYWRIGHT_BROWSERS_PATH=/pw UV_PYTHON_DOWNLOADS=never
 RUN python -m pip install --no-cache-dir uv==0.13.10 \
     && uv sync --frozen --no-dev --no-cache --no-install-project \
-    && uv export --frozen --only-dev --no-emit-project -o /dev-requirements.txt \
+    && uv export --quiet --frozen --only-dev --no-emit-project -o /dev-requirements.txt \
     && .venv/bin/playwright install --only-shell chromium \
     && mkdir /browsers \
     && cp -a /pw/chromium_headless_shell-* /browsers/
