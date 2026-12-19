@@ -1,28 +1,14 @@
 # USTC Qoder Helper
 
-为[中国科大词元工坊的 Qoder 共享额度](https://tokenworks.ustc.edu.cn/qoder/)提供多账号任务看板、额度检查和积分领取。项目使用 Python、FastAPI、HTTPX 和 SQLite，前端静态文件随镜像部署。
+在 OpenWrt 或其他 Docker 主机上查看[中国科大词元工坊 Qoder 看板](https://tokenworks.ustc.edu.cn/qoder/)并领取积分。助手不会代做校园任务。每个账号独立保存登录状态、额度阈值、任务设置和领取记录。
 
-**从 v0.4.0 起，助手直接通过 HTTPS 访问学校网站。** 容器无需浏览器。已在真实站点验证统一认证密码登录、会话复用和任务读取。实测时学校没有触发短信验证，短信收发流程和积分提交只在模拟服务上验证过。是否需要二次认证由学校决定。
+Go 后端直接通过 HTTPS 访问统一身份认证中心和词元工坊。从看板 HTML 读取任务卡片和额度，使用站点的 `POST /qoder/api/claim` 接口提交领取。运行镜像只包含一个静态程序和根证书，WebUI 已嵌入程序。
 
-**看板只提供 HTTP，打开即可管理所有账号。** 能访问端口的人可以查看任务、领取积分、更改设置和移除账号。HTTP 会明文传输你输入的密码和验证码。请通过防火墙或反向代理限制访问。
+## OpenWrt 快速部署
 
-## OpenWrt 部署
+[下载 Compose](https://github.com/mskkjxjs/ustc-qoder-helper/releases/latest/download/compose.yaml) 导入 DPanel，拉取镜像并部署。`ghcr.io/mskkjxjs/ustc-qoder-helper:latest` 支持 x86_64 和 ARM64，无需 Docker Hub 账号。若原先使用了同名镜像，务必先拉取。
 
-GitHub Actions 分别在 x86_64 和 ARM64 上构建、运行测试并发布镜像。镜像名为 `ghcr.io/mskkjxjs/ustc-qoder-helper-openwrt`，无需 Docker Hub 账号。运行镜像不含 Chromium、Playwright 或 Node.js。
-
-[下载 compose.yaml](https://github.com/mskkjxjs/ustc-qoder-helper/releases/latest/download/compose.yaml) 即可导入 DPanel。容器名为 `ustc-qoder-helper`，网络模式为 `bridge`，共享内存上限为 256 MB，宿主机将 TCP 52426 映射到容器的同一端口。默认使用 `:latest`，需要固定版本时可以改成 `:0.4.0`。
-
-### 数据目录权限
-
-Compose 将宿主机目录 `/mnt/softdata/Configs/ustc-qoder-helper` 挂载到 `/data`。首次启动时 Docker 会自动创建缺失的目录。镜像启动时先以 root 检查目录，需要时将属主和属组设为 `1000:1000`、权限设为 `700`，再切换到 UID/GID 1000 运行助手。使用 `docker run` 和 Compose 都会自动处理。
-
-请使用本服务专用的可写目录。初始化只调整目录本身，保留其中的文件及其权限。宿主机文件系统需要支持修改 Linux 属主和权限。若自行指定非 root 用户，入口脚本会跳过初始化，挂载目录需事先可写。
-
-**升级**　保留原挂载路径、数据库和加密密钥。如果 Compose 已使用 `:latest`，在 DPanel 中拉取新镜像并重新部署即可。助手会尝试复用旧版会话中的 Cookie。会话过期后，已保存密码的账号会尝试自动登录，未保存密码的账号需要手动输入。
-
-### 启动服务
-
-在 DPanel 中导入 Compose 并启动，或在 OpenWrt 上执行以下命令。安装的是 `docker-compose` 独立命令时，可用它替换 `docker compose`。
+命令行部署可执行以下命令。
 
 ```sh
 mkdir -p ustc-qoder-helper
@@ -33,102 +19,68 @@ docker compose up -d
 docker compose ps
 ```
 
-在浏览器打开 `http://路由器地址:52426`，直接进入任务看板。IPv6 地址需要方括号，例如 `http://[2001:db8::10]:52426`。Compose 默认监听所有地址，应用不会修改路由器防火墙。
+打开 `http://路由器地址:52426`，添加账号。默认使用 bridge 网络，在全部主机地址监听 TCP 52426。WebUI 采用 HTTP，无管理密码，能连接端口的客户端可以管理所有账号。请按需通过防火墙限制访问或自行反向代理 HTTPS。反代请保留外部 Host 和端口，Nginx 可配置 `proxy_set_header Host $http_host;`。
 
-如需 HTTPS，可在反向代理终止 TLS，将根路径转发到上述 HTTP 地址，并保留外部请求的 Host（含非标准端口）。Nginx 可设置 `proxy_set_header Host $http_host;`。需要访问控制时，在反代或防火墙限制直连端口。
+Go 版按新安装使用，不导入旧版数据库。数据目录为 `/mnt/softdata/Configs/ustc-qoder-helper:/data`。镜像以 root 启动时仅检查和设置 `/data` 目录自身的属主和权限，然后以 UID/GID 1000 运行。若指定了容器用户，请确保数据目录对该用户可写。每个数据目录只运行一个实例。
 
-### 离线导入或 GHCR 无法拉取时
+## 登录和会话
 
-从 [GitHub Releases](https://github.com/mskkjxjs/ustc-qoder-helper/releases/latest) 下载同一版本的 `compose.yaml`、`SHA256SUMS` 和一个镜像归档，复制到路由器的同一目录。运行 `uname -m` 判断架构。
+1. 添加学工号或 GID、密码和可选备注。首次输入密码时可切换显示，保存后只能替换或删除。勾选「加密保存密码」后，会话过期时会自动尝试密码登录。
+2. 每次同步优先复用会话。学校若要求短信验证，定时检查会暂停。点击「获取验证码」才会发起短信请求。输入验证码后可选择是否信任设备，验证码不会保存。等待超过 10 分钟或服务重启后需重新同步。
+3. 未保存密码且会话失效，或遇到无法处理的额外认证时，助手暂停该账号并等待手动操作。是否触发二次认证由学校决定。
+4. 已在真实站点测试密码登录、会话复用和看板读取。测试时学校未触发短信验证。短信流程与积分提交通过模拟服务验证。
 
-| 架构 | 文件 |
-| --- | --- |
-| x86_64 | `ustc-qoder-helper-linux-amd64.tar.gz` |
-| aarch64 / arm64 | `ustc-qoder-helper-linux-arm64.tar.gz` |
+## 自动领取
 
-以 x86_64 为例，ARM64 设备将文件名中的 `amd64` 换成 `arm64`。
+添加账号或进入「账号设置」后，可按账号分别配置。默认每 15 分钟检查一次，可设置为 5 至 1,440 分钟。关闭定时检查会暂停所有自动领取，仍可手动操作。添加账号、手动同步和短信验证成功后都只读取状态。
 
-```sh
-grep -E ' (compose.yaml|ustc-qoder-helper-linux-amd64.tar.gz)$' SHA256SUMS | sha256sum -c -
-docker load -i ustc-qoder-helper-linux-amd64.tar.gz
-docker compose up -d --no-build --pull never
-```
+| 类别 | 默认 | 规则 |
+| --- | --- | --- |
+| 每日任务 | 关闭 | 开启后优先领取已完成且达标的任务 |
+| 签到 | 关闭 | 须同时开启每日任务，领取动作会完成签到 |
+| 每月任务 | 关闭 | 可单独开启，排在每日任务之后 |
+| 悬赏任务 | 关闭 | 可单独开启，最后处理。每轮同一项最多提交一次，官网仍允许分次领取时等待下一轮 |
+| 未识别的类别 | 手动 | 不自动提交 |
 
-如需自己构建，请在源码目录执行 `docker compose -f compose.build.yaml up -d --build`。此方式使用命名卷 `helper-data`，与 OpenWrt 默认挂载目录相互独立。
+- 每次领取前核对完成标记、周期、个人额度、官网按钮和表单。每次提交后重新读取看板。若使用率回落到门槛以下，立即停止本轮领取。
+- 默认跟随官网的使用率门槛，读取不到时使用账号设置，初始为 85%。关闭跟随后也会遵守官网下限。通过已用量和总量精确计算，`849 / 1,000` 即使显示成 85% 仍不可领。若只有舍入值且不能确定是否达标，暂停领取。
+- 同一账号的操作互斥。提交前先保存防重记录，超时后尝试核实。当结果仍不明确时，本周期内暂停重新提交，请在官网查看记录。每月任务按北京时间自然月更新，其他按自然日。实际发放以官网为准。
+- 每个账号保留最近 100 条事件。读取失败时可以查看上次快照和同步时间。
 
-## 添加账号
+## 数据与维护
 
-1. 点击「添加账号」，输入本人的学工号或 GID、统一认证密码，可选填备注。首次输入可切换明文，提交或取消后清空输入框。保存后 WebUI 只显示保存状态，密码可以替换或移除，不能回显。建议先保留手动领取，核对站点数据后再开启自动领取。
-2. 如需二次认证，点击「获取验证码」，在 WebUI 输入短信验证码并提交。验证码不入库。是否在学校统一认证中心信任该设备由本人选择。只有在自己管理的设备上才建议勾选。
-3. 自动检查遇到短信验证会暂停该账号，不会自动发短信。在看板点击「短信验证」继续。验证页等待 10 分钟，重启服务或超时后请重新同步。
-4. 每个账号有独立的 HTTP 会话、加密存储和策略。勾选「加密保存密码」后，会话失效时可用密码重新登录。不保存密码时，会先尝试复用会话，需要密码时暂停等待输入。如遇其他验证方式或认证失败，助手会暂停该账号的定时检查，请在学校网站确认后手动同步。
-5. 在「账号设置」可以更改备注、更新或移除密码、暂停定时检查、开启自动领取，或从助手移除该账号。更新密码不会修改学校密码，已有的有效会话会继续使用。关闭网页不会暂停后台检查。
+安装时自动创建 `/data/vault.key`，每个账号各有一个加密的 `.account` 文件，使用 AES-256-GCM。若需单独保管密钥，可在首次部署时设置环境变量 `ENCRYPTION_KEY`，内容为 32 字节随机数的 URL-safe Base64 编码（含填充）。运行后勿直接更换密钥。备份时先停止服务，保留整个数据目录和任何外部密钥。拥有密钥和数据文件的人可解密账号。
 
-## 判断和领取规则
-
-- **使用率** 优先读取个人已用量与总量，用十进制交叉相乘比较，不用显示值判断。比如已用 849、总量 1,000，官网即使显示 85%，仍未达到 85% 的门槛。看板显示的百分比最多保留三位小数。
-- **阈值** 默认跟随官网门槛，读不到时采用账号配置，初始值为 85%。关闭跟随后可提高本地阈值，网站自身的门槛和按钮限制始终生效。只有舍入后的数字且无法确认达标时暂停领取。
-- **任务** 读取任务卡片、完成标记、已领取区域和原始领取按钮。完成状态与可领取状态分别判断。领取还取决于共享池、个人上限、当天名额及官网实时核验。
-- **日常使用** 「立即同步」只读取状态。定时检查默认每 15 分钟执行一次，可设为 5 至 1,440 分钟。只有同时开启「定时检查」和「自动领取每日任务」，才会自动提交已完成的每日任务。首次添加、重新登录或验证后均先只读同步。
-- **签到** 官网在领取时完成签到。可手动点「签到领取」，也可另行打开「同时允许签到领取」。助手不执行其他校园任务。
-- **每月、悬赏及其他任务** 始终由用户手动确认。悬赏可能分次发放，卡片上的积分是任务标注金额，实际到账以官网返回为准。
-- **重复保护** 同一账号的操作互斥，提交前先同步，提交后再读取额度。若请求超时且无法确定结果，会记录待核实状态，暂停该项重复提交，请在官网查看领取记录。防重记录按北京时间的自然日或自然月更新，实际兑换资格由网站决定。明确拒绝的任务会记录原因。
-- **历史** 每个账号保留最近 100 条设置、异常及领取事件。读取失败时界面可能保留上一次快照，可根据同步时间识别旧数据。
-
-## 配置与维护
-
-OpenWrt 版在 `compose.yaml` 中直接设置端口、挂载路径和环境变量。若需指定外部加密密钥，请在首次启动前将 `ENCRYPTION_KEY` 加入服务的 `environment`。源码构建版可复制 `.env.example` 为 `.env`。
-
-| 配置 | 用途 |
-| --- | --- |
-| `PORT` | 源码构建版的宿主机 TCP 端口，默认 52426。OpenWrt 版直接修改 `ports` 左侧的数字 |
-| `ENCRYPTION_KEY` | Fernet 密钥，默认自动生成到 `/data/master.key`。设置外部密钥后请独立备份 |
-| `DATA_DIR` | 本地运行时的数据目录，默认 `./data`。镜像内固定使用 `/data` |
-
-生产环境可用以下命令生成独立的 `ENCRYPTION_KEY`。请在首次部署前配置并妥善保存。已存在的数据库不能直接更换密钥。
-
-```sh
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-```
-
-命令行升级时保留已有挂载，运行 `docker compose pull && docker compose up -d`，停止请运行 `docker compose down`。删除挂载目录会清除账号、会话和密钥。备份时停止服务，完整备份数据目录及外部密钥。默认密钥和数据库位于同一卷，掌握该卷读取权限的人可以解密账号数据。不要公开数据目录或 `.env`。
-
-仅运行单副本和单个 Uvicorn worker，以免重复调度或丢失等待中的登录验证。
+健康检查 `/healthz` 用于判断进程能否响应。若遇网络、认证或额度问题，可先检查学校网站和账号事件。
 
 ```sh
 docker compose logs --tail 80 helper
-docker compose ps
+docker compose pull
+docker compose up -d
 ```
 
-健康检查位于 `/healthz`，用于检查服务进程是否可用。它不代表学校网站可达。出现认证或任务解析异常时，先在官网检查账号、席位和额度。认证表单适配位于 `helper/cas.py`，会话和领取请求位于 `helper/portal.py`，任务及额度解析位于 `helper/board.py`。
+### 离线导入
 
-## 本地开发与测试
-
-需要 Python 3.12 至 3.14 和 uv。
+从同一个 [Release](https://github.com/mskkjxjs/ustc-qoder-helper/releases/latest) 下载 `compose.yaml`、`SHA256SUMS` 和对应架构的镜像包。x86_64 选择 `amd64`，aarch64 选择 `arm64`。
 
 ```sh
-uv sync --frozen
-uv run uvicorn helper.main:app --host 127.0.0.1 --port 52426 --no-access-log
+arch=amd64
+archive="ustc-qoder-helper-linux-${arch}.tar.gz"
+grep -E " (compose.yaml|$archive)$" SHA256SUMS | sha256sum -c -
+docker load -i "$archive"
+docker compose up -d --no-build --pull never
 ```
 
-本地看板地址为 `http://127.0.0.1:52426`。本地数据目录与容器的挂载目录彼此独立。请避免为同一账号同时启用多个实例的自动领取。
+## 开发与测试
+
+需要 Go 1.26 或更高版本。开发运行默认在当前目录的 `data` 下存储数据，可用 `DATA_DIR` 指定独立目录。
 
 ```sh
-uv run pytest -q
-uv run ruff check helper tests
-uv run ruff format --check helper tests
+go test -race ./...
+go vet ./...
+go run .
 ```
 
-默认测试通过 HTTPX 模拟认证、短信验证和领取服务，不需要真实账号或浏览器。可选的 WebUI 测试使用 Playwright 操作本地看板，同样不会访问学校网站。Linux 可运行以下命令。
+测试用模拟认证与积分服务，无需真实账号。可选的 `tests/ui_smoke.py` 通过 Python 和 Playwright 离线测试手机和桌面界面，Windows 默认使用 Edge。此脚本及测试工具不会进入镜像。
 
-```sh
-uv run --group ui playwright install --with-deps --only-shell chromium
-RUN_BROWSER_TESTS=1 uv run --group ui pytest -q
-```
-
-Windows 默认使用已安装的 Edge。可通过 `BROWSER_CHANNEL` 指定其他浏览器通道。
-
-```powershell
-$env:RUN_BROWSER_TESTS = '1'
-uv run --group ui pytest -q
-```
+本地构建可以运行 `docker compose -f compose.build.yaml up -d --build`，使用独立的命名卷。GitHub Actions 在两个原生架构上分别测试并构建镜像，发布版本同时提供离线归档与校验值。

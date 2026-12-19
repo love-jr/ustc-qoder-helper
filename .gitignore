@@ -23,3 +23,6 @@ master.key
 *.crt
 *.pem
 *.pfx
+*.account
+*.exe
+/ustc-qoder-helper

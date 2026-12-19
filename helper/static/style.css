@@ -236,6 +236,18 @@ input[type="checkbox"] {
 .switch input:checked:before {
   transform: translateX(15px);
 }
+.claim-options {
+  display: grid;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.claim-options .checkin {
+  padding-left: 14px;
+  border-left: 2px solid var(--line);
+  font-size: 13px;
+  font-weight: 400;
+}
 .wide {
   width: 100%;
 }
@@ -534,7 +546,8 @@ aside .accounts {
   font-size: 12px;
 }
 .meter .chip.ok {
-  color: #c3ffa9;
+  background: #e1f9d1;
+  color: #15503e;
 }
 .track {
   position: relative;
@@ -596,6 +609,9 @@ aside .accounts {
 .stat svg {
   width: 15px;
 }
+.stat .mobile-summary {
+  display: none;
+}
 .board {
   padding: 0 24px 8px;
 }
@@ -644,6 +660,10 @@ aside .accounts {
 .taskicon.monthly {
   background: #f3effd;
   color: #855bc0;
+}
+.taskicon.invite {
+  background: #fff4e6;
+  color: var(--orange);
 }
 .taskicon.other {
   background: #edf1ef;
@@ -775,6 +795,22 @@ dialog .content {
   gap: 18px;
   margin-top: 16px;
 }
+dialog[open]:has(.claim-options),
+dialog form:has(.claim-options) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+dialog .content:has(.claim-options) {
+  gap: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 10px -12px 0;
+  padding: 6px 12px;
+}
+dialog:has(.claim-options) footer {
+  margin-top: 14px;
+}
 dialog p {
   font-size: 13px;
   overflow-wrap: anywhere;
@@ -850,6 +886,13 @@ dialog .divider {
   }
 }
 @media (max-width: 820px) {
+  .stat .mobile-summary {
+    display: flex;
+    grid-column: 1 / -1;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding: 10px 0 0;
+  }
   .layout {
     grid-template-columns: 1fr;
     margin-top: 16px;

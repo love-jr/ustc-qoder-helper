@@ -1,6 +1,6 @@
 services:
   helper:
-    image: ghcr.io/mskkjxjs/ustc-qoder-helper-openwrt:latest
+    image: ghcr.io/mskkjxjs/ustc-qoder-helper:latest
     container_name: ustc-qoder-helper
     restart: unless-stopped
     init: true

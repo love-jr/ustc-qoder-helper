@@ -14,6 +14,31 @@ const labels = {
   new: "待登录",
 };
 const cats = { all: "全部", daily: "每日", monthly: "每月", invite: "悬赏", other: "其他" };
+const claimRules = [
+  { key: "auto_daily", name: "每日任务" },
+  { key: "auto_checkin", name: "签到" },
+  { key: "auto_monthly", name: "每月任务" },
+  { key: "auto_invite", name: "悬赏任务" },
+];
+function activeRule(a, key) {
+  return a.enabled && a[key] && (key !== "auto_checkin" || a.auto_daily);
+}
+function ruleSummary(a) {
+  return claimRules
+    .map(({ key, name }) => {
+      const on = activeRule(a, key);
+      const action = key === "auto_checkin" ? "签到" : "领取";
+      const mode = on ? "自动" + action : a[key] ? "已暂停" : "手动" + action;
+      return `<div class="between rule">${name} <b class="${on ? "active" : ""}">${mode}</b></div>`;
+    })
+    .join("");
+}
+function mobileSummary(a) {
+  const active = claimRules
+    .filter(({ key }) => activeRule(a, key))
+    .map(({ name }) => name.replace("任务", ""));
+  return active.length ? "自动领取 · " + active.join("、") : "已关闭自动领取";
+}
 const threshold = (a) => a.snapshot?.quota?.threshold ?? a.threshold;
 const number = (x) => Number(x).toLocaleString("zh-CN", { maximumFractionDigits: 4 });
 const dialog = $("#modal");
@@ -100,9 +125,7 @@ function render() {
       : `<div class="card rules"><h3>领取设置</h3>
       <div class="between rule">使用率阈值 <b>${a.follow_site ? "跟随官网 · " : ""}${threshold(a)}%</b></div>
       <div class="between rule">自动检查 <b>${a.enabled ? "每 " + a.interval + " 分钟" : "已暂停"}</b></div>
-      <div class="between rule">每日任务 <b class="${a.auto_daily && a.enabled ? "active" : ""}">${a.auto_daily ? (a.enabled ? "自动领取" : "已暂停") : "手动领取"}</b></div>
-      <div class="between rule">签到 <b>${a.enabled && a.auto_daily && a.auto_checkin ? "自动签到" : "手动签到"}</b></div>
-      <div class="between rule">每月与悬赏 <b>手动领取</b></div>
+      ${ruleSummary(a)}
       <button class="outline wide sm" data-do="settings">${icon("settings")}账号设置</button>
     </div><p class="sidebar-note">助手只检查并领取积分。任务需要你在对应的校园服务中完成。</p>`);
   if (!a) {
@@ -132,7 +155,7 @@ function render() {
 }
 function events(a) {
   return `<section class="card board"><div class="between board-head"><h2>最近操作</h2><small>北京时间 · 最多保留 100 条</small></div>${
-    a.events
+    (a.events || [])
       .map(
         (e) =>
           `<div class="record"><span class="record-dot ${e.kind}"></span><small>${fmt(e.time, true)}</small><span>${h(e.message)}</span></div>`,
@@ -142,7 +165,7 @@ function events(a) {
 }
 function board(a) {
   const s = a.snapshot;
-  if (!s.tasks)
+  if (!s?.tasks)
     return `<div class="card blank"><span class="bigicon">${icon("lock")}</span><h2>等待首次同步</h2>
     <p>登录并完成验证后，会显示这个账号的额度和任务。</p></div>`;
   const q = s.quota,
@@ -160,7 +183,9 @@ function board(a) {
     <section class="card stat"><h3>任务概况</h3><div class="two"><div><small>已完成</small>
       <strong>${s.tasks.filter((t) => t.done).length}<small> / ${s.tasks.length}</small></strong></div>
       <div><small>可领取</small><strong class="accent">${a.state === "online" ? count : "—"}</strong></div></div>
-      <small>${icon("clock")}${!a.enabled ? "已暂停自动检查" : a.next_check ? "下次检查 " + fmt(a.next_check) : "等待恢复检查"}</small></section>
+      <small>${icon("clock")}${!a.enabled ? "已暂停自动检查" : a.next_check ? "下次检查 " + fmt(a.next_check) : "等待恢复检查"}</small>
+      ${a.enabled ? `<small class="mobile-summary">${icon("gift")}${mobileSummary(a)}</small>` : ""}
+    </section>
     </div>
     ${q.met === null ? `<div class="notice">${icon("info")}${h(q.reason)}</div>` : ""}
     <section class="card board">
@@ -217,14 +242,20 @@ function taskRow(t, available, q) {
 const checked = (flag) => (flag ? "checked" : "");
 function options(a = {}) {
   return `<label>账号备注<input name="label" maxlength="32" value="${h(a.label)}" placeholder="选填，例如实验室"></label>
-    <label class="check switch"><span>跟随官网阈值<small>读不到时使用下方设置，关闭后也不能低于官网门槛</small></span><input name="follow_site" type="checkbox" ${checked(a.follow_site ?? true)}></label>
+    <label class="check switch"><span>跟随官网阈值<small>读取失败时用自定值，始终遵守官网门槛</small></span><input name="follow_site" type="checkbox" ${checked(a.follow_site ?? true)}></label>
     <div class="two">
       <label>自定阈值（%）<input name="threshold" type="number" min="0" max="100" step="0.01" required value="${a.threshold ?? 85}"></label>
       <label>间隔（分钟）<input name="interval" type="number" min="5" max="1440" required value="${a.interval ?? 15}"></label>
     </div>
-    <label class="check switch"><span>定时检查<small>关闭后仍可手动同步和领取</small></span><input name="enabled" type="checkbox" ${checked(a.enabled ?? true)}></label>
-    <label class="check switch"><span>自动领取每日任务<small>仅定时检查时生效，每月及其他任务手动领</small></span><input name="auto_daily" type="checkbox" ${checked(a.auto_daily)}></label>
-    <label class="check switch"><span>同时允许签到领取<small>仅在自动领取开启时生效，提交时会完成签到</small></span><input name="auto_checkin" type="checkbox" ${checked(a.auto_checkin)}></label>`;
+    <label class="check switch"><span>定时检查<small>关闭后暂停所有自动领取，仍可手动同步和领取</small></span><input name="enabled" type="checkbox" ${checked(a.enabled ?? true)}></label>
+    <section class="claim-options" aria-labelledby="claim-title">
+      <div><h3 id="claim-title">自动领取</h3>
+      <small>按每日、每月、悬赏顺序领取，每次领取后复核额度。</small></div>
+      <label class="check switch"><span>自动领取每日任务</span><input name="auto_daily" type="checkbox" ${checked(a.auto_daily)}></label>
+      <label class="check switch checkin"><span>同时允许签到领取<small>需开启每日任务，领取时会完成签到</small></span><input name="auto_checkin" type="checkbox" ${checked(a.auto_checkin)}></label>
+      <label class="check switch"><span>自动领取每月任务</span><input name="auto_monthly" type="checkbox" ${checked(a.auto_monthly)}></label>
+      <label class="check switch"><span>自动领取悬赏任务<small>悬赏可分次发放，每轮每项最多领取一次</small></span><input name="auto_invite" type="checkbox" ${checked(a.auto_invite)}></label>
+    </section>`;
 }
 function credentials(saved = false) {
   const reveal = saved
@@ -263,6 +294,8 @@ function settings(form) {
     interval: Number(form.get("interval")),
     enabled: form.has("enabled"),
     auto_daily: form.has("auto_daily"),
+    auto_monthly: form.has("auto_monthly"),
+    auto_invite: form.has("auto_invite"),
     follow_site: form.has("follow_site"),
     auto_checkin: form.has("auto_checkin"),
   };

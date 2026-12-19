@@ -1,11 +1,8 @@
 **
 !Dockerfile
-!docker-entrypoint.sh
-!pyproject.toml
-!uv.lock
+!go.mod
+!go.sum
+!*.go
 !helper/
-!helper/**
-helper/**/__pycache__
-helper/**/*.pyc
-!tests/
-!tests/*.py
+!helper/static/
+!helper/static/*

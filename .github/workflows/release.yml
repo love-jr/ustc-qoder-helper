@@ -1,4 +1,4 @@
-name: Publish OpenWrt images
+name: Test and publish OpenWrt images
 on:
   push:
     tags: ['v*.*.*']
@@ -15,7 +15,7 @@ jobs:
   build:
     name: Build and test ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -28,30 +28,23 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Resolve image name
-        run: |
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
-          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}-openwrt:$version" >> "$GITHUB_ENV"
-      - name: Test with a simulated campus portal
+      - name: Test offline with the race detector
         run: |
           docker build --target ci -t qoder-ci .
-          docker run --rm --network none --init qoder-ci
-      - name: Build minimal runtime and verify the OpenWrt configuration
+          docker run --rm --network none qoder-ci
+          docker run --rm --network none qoder-ci go vet -mod=readonly ./...
+      - name: Build and test Compose, permissions and restarts
         run: |
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          version=${GITHUB_REF_NAME#v}
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then version="$GITHUB_SHA"; fi
+          [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+|[a-f0-9]{40})$ ]]
           docker build --provenance=false --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --tag "$IMAGE" .
-          test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = '${{ matrix.arch }}'
-          docker run --rm --network none --tmpfs /data:mode=0755 "$IMAGE" sh -ec '
-            test "$(id -u):$(id -g)" = "1000:1000"
-            test "$(stat -c "%u:%g:%a" /data)" = "1000:1000:700"
-            test -w /data
-          '
+            --label "org.opencontainers.image.version=$version" \
+            --tag "$image:$version" --tag "$image:latest" .
+          test "$(docker image inspect --format '{{.Architecture}}' "$image:$version")" = '${{ matrix.arch }}'
           docker compose config --quiet
-          test "$(docker compose config --images)" = "${IMAGE%:*}:latest"
-          docker tag "$IMAGE" "${IMAGE%:*}:latest"
+          test "$(docker compose config --images)" = "$image:latest"
           data=/mnt/softdata/Configs/ustc-qoder-helper
           test ! -e "$data"
           check_startup() {
@@ -60,56 +53,34 @@ jobs:
               exit 1
             }
             test "$(sudo stat -c '%u:%g:%a' "$data")" = "1000:1000:700"
-            test "$(sudo stat -c '%u:%g' "$data/master.key")" = "1000:1000"
-            test "$(sudo stat -c '%u:%g' "$data/accounts.sqlite3")" = "1000:1000"
+            test "$(sudo stat -c '%u:%g:%a' "$data/vault.key")" = "1000:1000:600"
             docker top ustc-qoder-helper -eo pid,uid,gid,args | awk '
-              $2 == 1000 && $3 == 1000 && $4 == "python" && $5 == "-m" && $6 == "helper.server" {print; found=1}
+              $2 == 1000 && $3 == 1000 && $4 == "/ustc-qoder-helper" {print; found=1}
               END {exit !found}
             '
-            docker compose exec -T --user 1000:1000 helper python -m helper.server health
+            docker compose exec -T --user 1000:1000 helper /ustc-qoder-helper health
+            test "$(curl -fsS http://127.0.0.1:52426/api/accounts)" = '[]'
+            curl -fsS http://127.0.0.1:52426/ | grep '/static/app.js'
+            curl -fsS http://127.0.0.1:52426/static/app.js | grep -E 'auto_invite|auto_monthly'
           }
           check_startup
           docker compose down
-          before=$(sudo sha256sum "$data/master.key" "$data/accounts.sqlite3")
+          before=$(sudo sha256sum "$data/vault.key")
           sudo touch "$data/unrelated"
           sudo chown 0:0 "$data"
           sudo chmod 755 "$data"
           check_startup
-          test "$before" = "$(sudo sha256sum "$data/master.key" "$data/accounts.sqlite3")"
+          test "$before" = "$(sudo sha256sum "$data/vault.key")"
           test "$(sudo stat -c '%u:%g' "$data/unrelated")" = "0:0"
-          docker compose exec -T --user 1000:1000 helper python - <<'PY'
-          from importlib.util import find_spec
-          from pathlib import Path
-          from shutil import which
-          from urllib.request import urlopen
-          assert find_spec("playwright") is None
-          assert not any(which(tool) for tool in ("chromium", "node", "uv"))
-          assert not Path("/browsers").exists()
-          def get(path):
-              with urlopen("http://127.0.0.1:52426" + path, timeout=5) as response:
-                  assert response.status == 200 and "Set-Cookie" not in response.headers
-                  return response.read()
-          assert get("/api/accounts") == b"[]"
-          assert b"/static/app.js" in get("/")
-          assert b'data-do="add"' in get("/static/app.js")
-          PY
           docker compose down
-      - name: Verify local build configuration with a named volume
-        run: |
-          docker tag "$IMAGE" ustc-qoder-helper:local
+          docker tag "$image:$version" ustc-qoder-helper:local
           export COMPOSE_FILE=compose.build.yaml
-          docker compose up -d --no-build --pull never --wait --wait-timeout 60 || {
-            docker compose logs --tail 40
-            exit 1
-          }
-          docker compose exec -T --user 1000:1000 helper python -m helper.server health
+          docker compose up -d --no-build --pull never --wait --wait-timeout 60
           docker compose down --volumes
-      - name: Export Docker archive and image sizes
-        run: |
           archive="ustc-qoder-helper-linux-${{ matrix.arch }}.tar.gz"
-          docker save "$IMAGE" "${IMAGE%:*}:latest" | gzip -6 > "$archive"
-          size=$(docker image inspect --format '{{.Size}}' "$IMAGE")
+          docker save "$image:$version" "$image:latest" | gzip -6 > "$archive"
           bytes=$(stat -c%s "$archive")
+          size=$(docker image inspect --format '{{.Size}}' "$image:$version")
           echo "${{ matrix.arch }} image_bytes=$size archive_bytes=$bytes" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -123,7 +94,7 @@ jobs:
     if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: write
       packages: write
@@ -136,27 +107,19 @@ jobs:
           pattern: docker-*
           path: release
           merge-multiple: true
-      - name: Publish offline images and Compose
+      - name: Publish both architectures from the tested archives
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp compose.yaml release/compose.yaml
-          (cd release && sha256sum *.tar.gz compose.yaml > SHA256SUMS)
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" release/* --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" release/* --verify-tag \
-              --title "USTC Qoder Helper $GITHUB_REF_NAME" \
-              --notes "统一认证和任务同步改用 HTTPX，通过 HTTPS 访问学校网站。运行镜像已移除 Chromium、Playwright 和 Node.js。已实测密码登录、会话复用和任务读取。学校未要求短信，短信验证和领取提交仅通过模拟测试。需要二次认证时会暂停并等你操作。
-
-          DPanel 可直接导入 compose.yaml，默认使用 latest。升级时保留原数据目录和密钥，拉取新镜像后重新部署。WebUI 仍为 HTTP，能访问端口的客户端都能管理账号。离线部署可按架构下载 tar.gz 并用 docker load 导入。"
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          package="${GITHUB_REPOSITORY#*/}"
+          endpoint="users/$owner/packages/container/$package"
+          if gh api "$endpoint" > package.json 2>/dev/null && ! jq -e --arg repo "$GITHUB_REPOSITORY" '.repository.full_name == $repo' package.json >/dev/null; then
+            echo "::notice::The existing package is not connected to this repository. Its owner must push the tested archives to GHCR."
+            exit 0
           fi
-      - name: Publish both architectures to GHCR
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          image="ghcr.io/${GITHUB_REPOSITORY,,}-openwrt"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
           version="${GITHUB_REF_NAME#v}"
           for arch in amd64 arm64; do
             docker load -i "release/ustc-qoder-helper-linux-$arch.tar.gz"
@@ -167,3 +130,15 @@ jobs:
           docker buildx imagetools create -t "$image:$version" -t "$image:latest" \
             "$image:$version-amd64" "$image:$version-arm64"
           docker buildx imagetools inspect "$image:$version"
+      - name: Publish Release with offline images and Compose
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp compose.yaml release/compose.yaml
+          (cd release && sha256sum *.tar.gz compose.yaml > SHA256SUMS)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" release/* --verify-tag \
+              --title "USTC Qoder Helper $GITHUB_REF_NAME" --notes-file RELEASE.md
+          fi
