@@ -56,7 +56,10 @@ jobs:
             test "$(sudo stat -c '%u:%g:%a' "$data")" = "1000:1000:700"
             test "$(sudo stat -c '%u:%g' "$data/master.key")" = "1000:1000"
             test "$(sudo stat -c '%u:%g' "$data/accounts.sqlite3")" = "1000:1000"
-            docker top ustc-qoder-helper -eo uid,gid,args | grep -E '^[[:space:]]*1000[[:space:]]+1000[[:space:]]+python -m helper.server$'
+            docker top ustc-qoder-helper -eo pid,uid,gid,args | awk '
+              $2 == 1000 && $3 == 1000 && $4 == "python" && $5 == "-m" && $6 == "helper.server" {print; found=1}
+              END {exit !found}
+            '
             docker compose exec -T --user 1000:1000 helper python -m helper.server health
           }
           check_startup
