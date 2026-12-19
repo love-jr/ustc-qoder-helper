@@ -46,13 +46,29 @@ jobs:
           test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = '${{ matrix.arch }}'
           docker compose config --quiet
           test "$(docker compose config --images)" = "$IMAGE"
-          sudo install -d -m 700 -o 1000 -g 1000 /mnt/softdata/Configs/ustc-qoder-helper
-          docker compose up -d --no-build --pull never --wait --wait-timeout 60 || {
-            docker compose logs --tail 40
-            exit 1
+          data=/mnt/softdata/Configs/ustc-qoder-helper
+          test ! -e "$data"
+          check_startup() {
+            docker compose up -d --no-build --pull never --wait --wait-timeout 60 || {
+              docker compose logs --tail 40
+              exit 1
+            }
+            test "$(sudo stat -c '%u:%g:%a' "$data")" = "1000:1000:700"
+            test "$(sudo stat -c '%u:%g' "$data/master.key")" = "1000:1000"
+            test "$(sudo stat -c '%u:%g' "$data/accounts.sqlite3")" = "1000:1000"
+            docker top ustc-qoder-helper -eo uid,gid,args | grep -E '^[[:space:]]*1000[[:space:]]+1000[[:space:]]+python -m helper.server$'
+            docker compose exec -T --user 1000:1000 helper python -m helper.server health
           }
-          docker compose exec -T helper python -m helper.server health
-          docker compose exec -T helper python - <<'PY'
+          check_startup
+          docker compose down
+          before=$(sudo sha256sum "$data/master.key" "$data/accounts.sqlite3")
+          sudo touch "$data/unrelated"
+          sudo chown 0:0 "$data"
+          sudo chmod 755 "$data"
+          check_startup
+          test "$before" = "$(sudo sha256sum "$data/master.key" "$data/accounts.sqlite3")"
+          test "$(sudo stat -c '%u:%g' "$data/unrelated")" = "0:0"
+          docker compose exec -T --user 1000:1000 helper python - <<'PY'
           from urllib.request import urlopen
           from playwright.sync_api import sync_playwright
           with urlopen("http://127.0.0.1:52426/api/accounts", timeout=5) as response:
@@ -109,7 +125,7 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" release/* --verify-tag \
               --title "USTC Qoder Helper $GITHUB_REF_NAME" \
-              --notes "本版改为 HTTP，面板无需口令，所有能访问端口的客户端都能管理账号。升级前请确认防火墙或反向代理的访问范围。在 OpenWrt 上先按 README 创建数据目录并将属主设为 1000:1000，再导入 compose.yaml。若不能直接拉取 GHCR 镜像，可按架构下载 tar.gz 并用 docker load 导入。安装说明见 README。"
+              --notes "HTTP 免登录看板。所有能访问端口的客户端都能管理账号。OpenWrt 可直接导入 compose.yaml，启动时自动设置数据目录权限。若不能直接拉取 GHCR 镜像，可按架构下载 tar.gz 并用 docker load 导入。安装说明见 README。"
           fi
       - name: Publish both architectures to GHCR
         env:

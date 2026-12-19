@@ -10,18 +10,11 @@ GitHub Actions 分别在 x86_64 和 ARM64 上构建、运行测试并发布镜�
 
 [下载 compose.yaml](https://github.com/mskkjxjs/ustc-qoder-helper/releases/latest/download/compose.yaml) 即可导入 DPanel。容器名为 `ustc-qoder-helper`，网络模式为 `bridge`，共享内存为 256 MB，宿主机将 TCP 52426 映射到容器的同一端口。滚动标签 `:latest` 与当前发行版一致。
 
-### 准备数据目录
+### 数据目录权限
 
-容器以 UID 和 GID 1000 运行，使用宿主机目录 `/mnt/softdata/Configs/ustc-qoder-helper` 挂载到 `/data`。首次部署或删除后重新创建目录时，在 OpenWrt 上执行以下命令。若使用其他持久化目录，请同步修改命令中的路径和 Compose 的 `volumes`。
+Compose 将宿主机目录 `/mnt/softdata/Configs/ustc-qoder-helper` 挂载到 `/data`。首次启动时 Docker 会自动创建缺失的目录。每次启动时，容器先以 root 将该目录的属主和属组设为 `1000:1000`，权限设为 `700`，随后切换到 UID/GID 1000 运行助手和 Chromium。无需手动执行 `chown`。
 
-```sh
-dir=/mnt/softdata/Configs/ustc-qoder-helper
-mkdir -p "$dir"
-chown 1000:1000 "$dir"
-chmod 700 "$dir"
-```
-
-如果 Docker 已自动创建了属于 root 的空目录，服务可能因无法创建 `/data/master.key` 而反复重启。对本服务的数据目录执行上述命令即可修复权限。已有数据时请保留原挂载和加密密钥。
+只挂载本服务专用的可写目录。初始化只调整目录本身，保留其中的文件及其权限。已有部署请沿用原挂载路径和加密密钥，在 DPanel 更新 Compose 后重新部署一次。仅重启旧容器不会应用新配置。宿主机文件系统需要支持修改 Linux 属主和权限。
 
 ### 启动服务
 
