@@ -8,7 +8,24 @@
 
 GitHub Actions 分别在 x86_64 和 ARM64 上构建、运行测试并发布镜像。容器只包含运行时依赖和 Chromium Headless Shell。镜像名为 `ghcr.io/mskkjxjs/ustc-qoder-helper-openwrt`，Compose 固定发布版本。无需 Docker Hub 账号。首次使用请确认 OpenWrt 的 Docker 数据目录在空间充足的存储设备上，且能够访问学校网站。
 
-在 OpenWrt 的持久化目录执行以下命令。也可以直接下载 [compose.yaml](https://github.com/mskkjxjs/ustc-qoder-helper/releases/latest/download/compose.yaml) 并导入 Compose 面板。安装的是 `docker-compose` 独立命令时，请将下文的 `docker compose` 改为 `docker-compose`。
+[下载 compose.yaml](https://github.com/mskkjxjs/ustc-qoder-helper/releases/latest/download/compose.yaml) 即可导入 DPanel。容器名为 `ustc-qoder-helper`，网络模式为 `bridge`，共享内存为 256 MB，宿主机将 TCP 52426 映射到容器的同一端口。滚动标签 `:latest` 与当前发行版一致。
+
+### 准备数据目录
+
+容器以 UID 和 GID 1000 运行，使用宿主机目录 `/mnt/softdata/Configs/ustc-qoder-helper` 挂载到 `/data`。首次部署或删除后重新创建目录时，在 OpenWrt 上执行以下命令。若使用其他持久化目录，请同步修改命令中的路径和 Compose 的 `volumes`。
+
+```sh
+dir=/mnt/softdata/Configs/ustc-qoder-helper
+mkdir -p "$dir"
+chown 1000:1000 "$dir"
+chmod 700 "$dir"
+```
+
+如果 Docker 已自动创建了属于 root 的空目录，服务可能因无法创建 `/data/master.key` 而反复重启。对本服务的数据目录执行上述命令即可修复权限。已有数据时请保留原挂载和加密密钥。
+
+### 启动服务
+
+在 DPanel 中导入 Compose 并启动，或在 OpenWrt 上执行以下命令。安装的是 `docker-compose` 独立命令时，可用它替换 `docker compose`。
 
 ```sh
 mkdir -p ustc-qoder-helper
@@ -21,22 +38,6 @@ docker compose ps
 在浏览器打开 `http://路由器地址:52426`，直接进入任务看板。IPv6 地址需要方括号，例如 `http://[2001:db8::10]:52426`。Compose 默认监听所有地址，应用不会修改路由器防火墙。
 
 如需 HTTPS，可在反向代理终止 TLS，将根路径转发到上述 HTTP 地址，并保留外部请求的 Host（含非标准端口）。Nginx 可设置 `proxy_set_header Host $http_host;`。需要访问控制时，在反代或防火墙限制直连端口。
-
-### 从 v0.2.x 升级
-
-保留原有数据卷、外部加密密钥和端口配置，将镜像更新为 `ghcr.io/mskkjxjs/ustc-qoder-helper-openwrt:0.3.0`。移除旧的 `TLS_*` 和 `ADMIN_PASSWORD` 配置后执行 `docker compose up -d`，访问地址改用 `http://`。旧证书和口令文件不再读取，无需删除数据目录。滚动标签 `:latest` 也提供相同的 HTTP 免登录版。
-
-### DPanel 自定义数据目录
-
-默认命名卷可直接使用。如果改为挂载宿主机目录到 `/data`，请让容器用户（UID 和 GID 均为 1000）有读写权限。若启动日志提示 `PermissionError`，可在宿主机执行以下命令。将示例路径改为这个服务专用的数据目录。
-
-```sh
-dir=/mnt/storage/ustc-qoder-helper
-mkdir -p "$dir"
-chown 1000:1000 "$dir"
-chmod 700 "$dir"
-docker compose up -d
-```
 
 ### 离线导入或 GHCR 无法拉取时
 
@@ -55,7 +56,7 @@ docker load -i ustc-qoder-helper-linux-amd64.tar.gz
 docker compose up -d --no-build
 ```
 
-如需自己构建，请在源码目录执行 `docker compose up -d --build`。源码中的 `compose.yaml` 用于构建，`compose.openwrt.yaml` 是直接部署的版本，发布时会重命名为 `compose.yaml`。
+如需自己构建，请在源码目录执行 `docker compose -f compose.build.yaml up -d --build`。此方式使用命名卷 `helper-data`，与 OpenWrt 默认挂载目录相互独立。
 
 ## 添加账号
 
@@ -78,11 +79,11 @@ docker compose up -d --no-build
 
 ## 配置与维护
 
-可复制 `.env.example` 为 `.env`，修改后执行 `docker compose up -d`。以下配置均可留空。
+OpenWrt 版在 `compose.yaml` 中直接设置端口、挂载路径和环境变量。若需指定外部加密密钥，请在首次启动前将 `ENCRYPTION_KEY` 加入服务的 `environment`。源码构建版可复制 `.env.example` 为 `.env`。
 
 | 配置 | 用途 |
 | --- | --- |
-| `PORT` | 宿主机 TCP 端口，默认 52426 |
+| `PORT` | 源码构建版的宿主机 TCP 端口，默认 52426。OpenWrt 版直接修改 `ports` 左侧的数字 |
 | `ENCRYPTION_KEY` | Fernet 密钥，默认自动生成到 `/data/master.key`。设置外部密钥后请独立备份 |
 | `DATA_DIR` | 本地运行时的数据目录，默认 `./data`。镜像内固定使用 `/data` |
 | `BROWSER_CHANNEL` | 本地调试时可指定已安装的浏览器通道，Windows 默认 `msedge`，Linux 默认 Playwright Chromium |
@@ -93,7 +94,7 @@ docker compose up -d --no-build
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Compose 使用命名卷 `helper-data`。升级时保留已有挂载，更新 Compose 中的镜像版本，运行 `docker compose up -d`，停止请运行 `docker compose down`。删除数据卷会清除账号、会话和密钥。备份时停止服务，完整备份数据目录及外部密钥。默认密钥和数据库位于同一卷，掌握该卷读取权限的人可以解密账号数据。不要公开数据目录或 `.env`。
+升级时保留已有挂载，更新 Compose 中的镜像版本，运行 `docker compose up -d`，停止请运行 `docker compose down`。删除挂载目录会清除账号、会话和密钥。备份时停止服务，完整备份数据目录及外部密钥。默认密钥和数据库位于同一卷，掌握该卷读取权限的人可以解密账号数据。不要公开数据目录或 `.env`。
 
 仅运行单副本和单个 Uvicorn worker，以免重复调度或丢失等待中的登录验证。
 
@@ -114,7 +115,7 @@ uv run playwright install --with-deps --only-shell chromium
 uv run uvicorn helper.main:app --host 127.0.0.1 --port 52426 --no-access-log
 ```
 
-本地看板地址为 `http://127.0.0.1:52426`。本地数据目录与 Docker 命名卷彼此独立。请避免为同一账号同时启用多个实例的自动领取。
+本地看板地址为 `http://127.0.0.1:52426`。本地数据目录与容器的挂载目录彼此独立。请避免为同一账号同时启用多个实例的自动领取。
 
 ```sh
 uv run pytest -q

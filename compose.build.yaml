@@ -1,0 +1,21 @@
+services:
+  helper:
+    build: .
+    image: ustc-qoder-helper:local
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${PORT:-52426}:52426"
+    environment:
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      TZ: Asia/Shanghai
+    volumes:
+      - helper-data:/data
+    shm_size: 512mb
+    security_opt:
+      - no-new-privileges=true
+    cap_drop:
+      - ALL
+
+volumes:
+  helper-data:

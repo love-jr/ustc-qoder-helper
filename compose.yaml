@@ -1,21 +1,15 @@
 services:
   helper:
-    build: .
-    image: ustc-qoder-helper:local
-    init: true
+    image: ghcr.io/mskkjxjs/ustc-qoder-helper-openwrt:0.3.0
+    container_name: ustc-qoder-helper
     restart: unless-stopped
+    init: true
     ports:
-      - "${PORT:-52426}:52426"
+      - "52426:52426"
     environment:
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       TZ: Asia/Shanghai
+      HOME: /tmp
+    network_mode: "bridge"
     volumes:
-      - helper-data:/data
-    shm_size: 512mb
-    security_opt:
-      - no-new-privileges=true
-    cap_drop:
-      - ALL
-
-volumes:
-  helper-data:
+      - /mnt/softdata/Configs/ustc-qoder-helper:/data
+    shm_size: 256mb

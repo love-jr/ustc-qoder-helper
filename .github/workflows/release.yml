@@ -3,11 +3,6 @@ on:
   push:
     tags: ['v*.*.*']
   workflow_dispatch:
-    inputs:
-      sync_latest:
-        description: Point latest to the published multi-architecture image for this version
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -17,30 +12,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  sync-latest:
-    if: github.event_name == 'workflow_dispatch' && inputs.sync_latest && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Publish latest from the current release without rebuilding
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
-          test "$(gh release view --json tagName -q .tagName)" = "v$version"
-          image="ghcr.io/${GITHUB_REPOSITORY,,}-openwrt"
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker buildx imagetools create -t "$image:latest" "$image:$version"
-          docker buildx imagetools inspect "$image:latest"
-
   build:
-    if: ${{ !inputs.sync_latest }}
     name: Build and test ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -72,8 +44,9 @@ jobs:
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --tag "$IMAGE" .
           test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = '${{ matrix.arch }}'
-          export COMPOSE_FILE=compose.openwrt.yaml
           docker compose config --quiet
+          test "$(docker compose config --images)" = "$IMAGE"
+          sudo install -d -m 700 -o 1000 -g 1000 /mnt/softdata/Configs/ustc-qoder-helper
           docker compose up -d --no-build --pull never --wait --wait-timeout 60 || {
             docker compose logs --tail 40
             exit 1
@@ -92,7 +65,7 @@ jobs:
               assert not page.context.cookies()
               browser.close()
           PY
-          docker compose down --volumes
+          docker compose down
       - name: Export Docker archive and image sizes
         run: |
           archive="ustc-qoder-helper-linux-${{ matrix.arch }}.tar.gz"
@@ -129,14 +102,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp compose.openwrt.yaml release/compose.yaml
+          cp compose.yaml release/compose.yaml
           (cd release && sha256sum *.tar.gz compose.yaml > SHA256SUMS)
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" release/* --clobber
           else
             gh release create "$GITHUB_REF_NAME" release/* --verify-tag \
               --title "USTC Qoder Helper $GITHUB_REF_NAME" \
-              --notes "本版改为 HTTP，面板无需口令，所有能访问端口的客户端都能管理账号。升级前请确认防火墙或反向代理的访问范围。OpenWrt 部署请下载 compose.yaml。若不能直接拉取 GHCR 镜像，可按架构下载 tar.gz 并用 docker load 导入。安装说明见 README。"
+              --notes "本版改为 HTTP，面板无需口令，所有能访问端口的客户端都能管理账号。升级前请确认防火墙或反向代理的访问范围。在 OpenWrt 上先按 README 创建数据目录并将属主设为 1000:1000，再导入 compose.yaml。若不能直接拉取 GHCR 镜像，可按架构下载 tar.gz 并用 docker load 导入。安装说明见 README。"
           fi
       - name: Publish both architectures to GHCR
         env:
