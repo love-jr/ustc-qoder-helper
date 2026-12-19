@@ -4,7 +4,7 @@ import time
 import pytest
 
 from helper.board import period_for
-from helper.browser import LoginRequired, VerificationRequired
+from helper.cas import LoginRequired, VerificationRequired
 from helper.service import ActionError, Helper
 from helper.store import Account, Store
 

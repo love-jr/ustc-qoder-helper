@@ -37,7 +37,7 @@ jobs:
       - name: Test with a simulated campus portal
         run: |
           docker build --target ci -t qoder-ci .
-          docker run --rm --network none --init --shm-size=256m qoder-ci
+          docker run --rm --network none --init qoder-ci
       - name: Build minimal runtime and verify the OpenWrt configuration
         run: |
           docker build --provenance=false --label "org.opencontainers.image.revision=$GITHUB_SHA" \
@@ -50,7 +50,8 @@ jobs:
             test -w /data
           '
           docker compose config --quiet
-          test "$(docker compose config --images)" = "$IMAGE"
+          test "$(docker compose config --images)" = "${IMAGE%:*}:latest"
+          docker tag "$IMAGE" "${IMAGE%:*}:latest"
           data=/mnt/softdata/Configs/ustc-qoder-helper
           test ! -e "$data"
           check_startup() {
@@ -77,17 +78,20 @@ jobs:
           test "$before" = "$(sudo sha256sum "$data/master.key" "$data/accounts.sqlite3")"
           test "$(sudo stat -c '%u:%g' "$data/unrelated")" = "0:0"
           docker compose exec -T --user 1000:1000 helper python - <<'PY'
+          from importlib.util import find_spec
+          from pathlib import Path
+          from shutil import which
           from urllib.request import urlopen
-          from playwright.sync_api import sync_playwright
-          with urlopen("http://127.0.0.1:52426/api/accounts", timeout=5) as response:
-              assert response.read() == b"[]"
-          with sync_playwright() as pw:
-              browser = pw.chromium.launch()
-              page = browser.new_page()
-              page.goto("http://127.0.0.1:52426/")
-              page.locator("main [data-do=add]").wait_for(timeout=10000)
-              assert not page.context.cookies()
-              browser.close()
+          assert find_spec("playwright") is None
+          assert not any(which(tool) for tool in ("chromium", "node", "uv"))
+          assert not Path("/browsers").exists()
+          def get(path):
+              with urlopen("http://127.0.0.1:52426" + path, timeout=5) as response:
+                  assert response.status == 200 and "Set-Cookie" not in response.headers
+                  return response.read()
+          assert get("/api/accounts") == b"[]"
+          assert b"/static/app.js" in get("/")
+          assert b'data-do="add"' in get("/static/app.js")
           PY
           docker compose down
       - name: Verify local build configuration with a named volume
@@ -103,7 +107,7 @@ jobs:
       - name: Export Docker archive and image sizes
         run: |
           archive="ustc-qoder-helper-linux-${{ matrix.arch }}.tar.gz"
-          docker save "$IMAGE" | gzip -6 > "$archive"
+          docker save "$IMAGE" "${IMAGE%:*}:latest" | gzip -6 > "$archive"
           size=$(docker image inspect --format '{{.Size}}' "$IMAGE")
           bytes=$(stat -c%s "$archive")
           echo "${{ matrix.arch }} image_bytes=$size archive_bytes=$bytes" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -143,7 +147,9 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" release/* --verify-tag \
               --title "USTC Qoder Helper $GITHUB_REF_NAME" \
-              --notes "镜像启动时自动设置 /data 权限，随后用 UID 1000 运行助手。DPanel 可直接导入 compose.yaml。升级时保留原挂载路径，移除旧版 Compose 中的 user 和 command 后重新部署。面板使用 HTTP，所有能访问端口的客户端都能管理账号。若无法拉取 GHCR 镜像，可按架构下载 tar.gz 并用 docker load 导入。"
+              --notes "统一认证和任务同步改用 HTTPX，通过 HTTPS 访问学校网站。运行镜像已移除 Chromium、Playwright 和 Node.js。已实测密码登录、会话复用和任务读取。学校未要求短信，短信验证和领取提交仅通过模拟测试。需要二次认证时会暂停并等你操作。
+
+          DPanel 可直接导入 compose.yaml，默认使用 latest。升级时保留原数据目录和密钥，拉取新镜像后重新部署。WebUI 仍为 HTTP，能访问端口的客户端都能管理账号。离线部署可按架构下载 tar.gz 并用 docker load 导入。"
           fi
       - name: Publish both architectures to GHCR
         env:
@@ -156,7 +162,7 @@ jobs:
             docker load -i "release/ustc-qoder-helper-linux-$arch.tar.gz"
             docker tag "$image:$version" "$image:$version-$arch"
             docker push "$image:$version-$arch"
-            docker image rm "$image:$version"
+            docker image rm "$image:$version" "$image:latest"
           done
           docker buildx imagetools create -t "$image:$version" -t "$image:latest" \
             "$image:$version-amd64" "$image:$version-arm64"

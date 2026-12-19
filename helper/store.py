@@ -45,7 +45,7 @@ class Account:
         del self.events[100:]
 
     def public(self) -> dict:
-        # Explicit allowlist. Never send credentials, browser state or raw HTML to the UI.
+        # Explicit allowlist. Never send credentials, cookies or raw HTML to the UI.
         data = {
             key: getattr(self, key)
             for key in (

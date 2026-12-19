@@ -4,10 +4,10 @@ import asyncio
 import time
 from contextlib import asynccontextmanager
 
-from playwright.async_api import Error as BrowserError
+import httpx
 
 from .board import BoardError, assess, period_for
-from .browser import LoginRequired, PortalError, VerificationRequired
+from .cas import LoginRequired, PortalError, VerificationRequired
 from .store import Account
 
 
@@ -42,7 +42,9 @@ class Helper:
         if pending:
             view["expires_in"] = max(0, int(pending.deadline - time.monotonic()))
             view["sms_wait"] = (
-                max(0, int(61 + pending.sent_at - time.monotonic())) if pending.sent_at else 0
+                max(0, int(pending.sms_interval + 1 + pending.sent_at - time.monotonic()))
+                if pending.sent_at
+                else 0
             )
         return view
 
@@ -132,7 +134,7 @@ class Helper:
                 self.pause(account, str(e))
             except PortalError as e:
                 raise ActionError(str(e)) from None
-            except BrowserError:
+            except httpx.HTTPError:
                 raise ActionError("短信请求未完成，请稍后重试") from None
             self.store.save(account)
         return self.view(account)
@@ -209,17 +211,17 @@ class Helper:
             account.log(account.message, "warn")
         except LoginRequired as e:
             self.pause(account, str(e))
-        except (PortalError, BoardError, BrowserError, OSError, ValueError) as e:
+        except (PortalError, BoardError, httpx.HTTPError, OSError, ValueError) as e:
             account.failures += 1
             account.state = "error"
             account.message = (
                 str(e)
                 if isinstance(e, (PortalError, BoardError))
-                else ("访问失败，请检查浏览器安装、网络与官网状态")
+                else ("访问失败，请检查网络与官网状态")
             )
             account.log(account.message, "warn")
         finally:
-            # If a browser is closed unexpectedly mid-verification, never leave a
+            # If verification is interrupted by a network error, never leave a
             # phantom pending challenge which cannot be resumed.
             if account.state == "otp" and aid not in self.pending:
                 self.pause(account, "登录验证已中断，请重新登录")
@@ -269,7 +271,7 @@ class Helper:
         result = None
         try:
             result = await session.claim(task_id)
-        except (PortalError, BrowserError, OSError, ValueError, TypeError):
+        except (PortalError, httpx.HTTPError, OSError, ValueError, TypeError):
             account.log("未获得明确的领取答复，正在重新读取任务", "warn")
         if result and result["ok"]:
             guard["state"] = "confirmed"
@@ -278,7 +280,7 @@ class Helper:
             refreshed = await session.read_board(refresh=True)
             self.accept(account, refreshed)
             updated = next((t for t in refreshed["tasks"] if t["id"] == task_id), None)
-        except (PortalError, BoardError, LoginRequired, BrowserError, OSError, ValueError):
+        except (PortalError, BoardError, LoginRequired, httpx.HTTPError, OSError, ValueError):
             updated = None
             account.state = "error"
             account.failures += 1

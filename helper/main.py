@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from .browser import Portal
+from .portal import Portal
 from .service import ActionError, Helper
 from .store import Store
 
