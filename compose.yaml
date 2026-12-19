@@ -1,17 +1,9 @@
 services:
   helper:
-    image: ghcr.io/mskkjxjs/ustc-qoder-helper-openwrt:0.3.0
+    image: ghcr.io/mskkjxjs/ustc-qoder-helper-openwrt:0.3.1
     container_name: ustc-qoder-helper
     restart: unless-stopped
     init: true
-    user: "0:0"
-    command:
-      - /bin/sh
-      - -ec
-      - |
-        chown 1000:1000 /data
-        chmod 700 /data
-        exec setpriv --reuid=1000 --regid=1000 --clear-groups python -m helper.server
     ports:
       - "52426:52426"
     environment:

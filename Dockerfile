@@ -23,7 +23,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 # Playwright's Debian 12 Chromium dependencies, without Xvfb or other browsers.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates fonts-liberation fonts-wqy-zenhei libasound2 \
+      ca-certificates util-linux fonts-liberation fonts-wqy-zenhei libasound2 \
       libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libcairo2 libcups2 \
       libdbus-1-3 libdrm2 libgbm1 libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 \
       libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 \
@@ -36,14 +36,11 @@ WORKDIR /app
 COPY --from=deps /browsers /browsers
 COPY --from=deps /app/.venv /app/.venv
 COPY helper/ helper/
-USER helper
 EXPOSE 52426
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-m", "helper.server", "health"]
-CMD ["python", "-m", "helper.server"]
 
 FROM runtime AS ci
-USER root
 COPY --from=deps /dev-requirements.txt /tmp/dev-requirements.txt
 RUN /usr/local/bin/python -m pip --python /app/.venv/bin/python install --no-cache-dir --require-hashes -r /tmp/dev-requirements.txt
 COPY tests/ tests/
@@ -53,3 +50,7 @@ ENV RUN_BROWSER_TESTS=1
 CMD ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"]
 
 FROM runtime AS final
+ENV HOME=/home/helper
+COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD ["python", "-m", "helper.server"]

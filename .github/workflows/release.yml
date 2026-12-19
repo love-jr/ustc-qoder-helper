@@ -44,6 +44,11 @@ jobs:
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --tag "$IMAGE" .
           test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = '${{ matrix.arch }}'
+          docker run --rm --network none --tmpfs /data:mode=0755 "$IMAGE" sh -ec '
+            test "$(id -u):$(id -g)" = "1000:1000"
+            test "$(stat -c "%u:%g:%a" /data)" = "1000:1000:700"
+            test -w /data
+          '
           docker compose config --quiet
           test "$(docker compose config --images)" = "$IMAGE"
           data=/mnt/softdata/Configs/ustc-qoder-helper
@@ -85,6 +90,16 @@ jobs:
               browser.close()
           PY
           docker compose down
+      - name: Verify local build configuration with a named volume
+        run: |
+          docker tag "$IMAGE" ustc-qoder-helper:local
+          export COMPOSE_FILE=compose.build.yaml
+          docker compose up -d --no-build --pull never --wait --wait-timeout 60 || {
+            docker compose logs --tail 40
+            exit 1
+          }
+          docker compose exec -T --user 1000:1000 helper python -m helper.server health
+          docker compose down --volumes
       - name: Export Docker archive and image sizes
         run: |
           archive="ustc-qoder-helper-linux-${{ matrix.arch }}.tar.gz"
@@ -128,7 +143,7 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" release/* --verify-tag \
               --title "USTC Qoder Helper $GITHUB_REF_NAME" \
-              --notes "HTTP 免登录看板。所有能访问端口的客户端都能管理账号。OpenWrt 可直接导入 compose.yaml，启动时自动设置数据目录权限。若不能直接拉取 GHCR 镜像，可按架构下载 tar.gz 并用 docker load 导入。安装说明见 README。"
+              --notes "镜像启动时自动设置 /data 权限，随后用 UID 1000 运行助手。DPanel 可直接导入 compose.yaml。升级时保留原挂载路径，移除旧版 Compose 中的 user 和 command 后重新部署。面板使用 HTTP，所有能访问端口的客户端都能管理账号。若无法拉取 GHCR 镜像，可按架构下载 tar.gz 并用 docker load 导入。"
           fi
       - name: Publish both architectures to GHCR
         env:
