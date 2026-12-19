@@ -4,7 +4,7 @@
 
 ## OpenWrt 部署
 
-GitHub Actions 分别在 x86_64 和 ARM64 上构建、运行测试并发布镜像。容器只包含运行时依赖和 Chromium Headless Shell。无需 Docker Hub 账号。首次使用请确认 OpenWrt 的 Docker 数据目录在空间充足的存储设备上，且能够访问学校网站。
+GitHub Actions 分别在 x86_64 和 ARM64 上构建、运行测试并发布镜像。容器只包含运行时依赖和 Chromium Headless Shell。镜像名为 `ghcr.io/mskkjxjs/ustc-qoder-helper-openwrt`，Compose 固定发布版本。无需 Docker Hub 账号。首次使用请确认 OpenWrt 的 Docker 数据目录在空间充足的存储设备上，且能够访问学校网站。
 
 在 OpenWrt 的持久化目录执行以下命令。也可以直接下载 [compose.yaml](https://github.com/mskkjxjs/ustc-qoder-helper/releases/latest/download/compose.yaml) 并导入 Compose 面板。安装的是 `docker-compose` 独立命令时，请将下文的 `docker compose` 改为 `docker-compose`。
 

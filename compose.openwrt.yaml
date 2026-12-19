@@ -1,6 +1,6 @@
 services:
   helper:
-    image: ghcr.io/mskkjxjs/ustc-qoder-helper:0.2.1
+    image: ghcr.io/mskkjxjs/ustc-qoder-helper-openwrt:0.2.2
     restart: unless-stopped
     init: true
     ports:
