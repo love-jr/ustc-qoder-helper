@@ -78,6 +78,9 @@ def smoke(browser):
         elif path == "/api/accounts/first" and req.method == "PUT":
             assert not {"password", "username", "remember"} & body.keys()
             account.update(body)
+        elif path == "/api/accounts/first/sync":
+            assert req.method == "POST" and body == {}
+            account.update(message="已同步，当前没有符合自动领取条件的任务")
         elif path == "/api/accounts/first/claim":
             assert body == {"task": "invite", "period": "mock"}
             account["snapshot"]["tasks"][-1].update(claimed=True, can_claim=False)
@@ -113,10 +116,20 @@ def smoke(browser):
     no_overflow()
     monthly.check()
     submit = page.locator("dialog footer .primary")
+    interval = page.locator('dialog input[name="interval"]')
+    expect(interval).to_have_attribute("min", "1")
+    expect(interval).to_have_value("15")
+    interval.fill("0")
+    submit.click()
+    assert interval.evaluate("input => input.validity.rangeUnderflow")
+    assert not changes
+    interval.fill("1")
+    password.fill("test-only")
     submit.click()
     expect(page.locator("dialog h2")).to_have_text("短信验证")
     expect(password).to_have_count(0)
     assert account["auto_monthly"] and account["auto_invite"] is False
+    assert account["interval"] == 1
     assert changes == ["/api/accounts"]
     page.click("[data-do=sms]")
     expect(page.locator("dialog small")).to_contain_text("已请求")
@@ -127,10 +140,19 @@ def smoke(browser):
     expect(summary).to_be_visible()
     expect(summary).to_have_text("自动领取 · 每月")
     no_overflow()
+    sync = page.locator("main [data-do=sync]")
+    expect(sync).to_have_attribute("title", "刷新任务并按已开启的规则领取")
+    sync.click()
+    expect(page.locator("#toast")).to_contain_text("没有符合自动领取条件")
 
     settings = page.locator("main [data-do=settings]")
     settings.click()
     no_overflow()
+    expect(interval).to_have_value("1")
+    interval.fill("0")
+    submit.click()
+    assert interval.evaluate("input => input.validity.rangeUnderflow")
+    interval.fill("1")
     expect(monthly).to_be_checked()
     expect(invite).not_to_be_checked()
     monthly.uncheck()
@@ -148,6 +170,7 @@ def smoke(browser):
     page.set_viewport_size({"width": 1366, "height": 768})
     rules = page.locator(".rules")
     expect(rules).to_be_visible()
+    expect(rules).to_contain_text("自动检查 每 1 分钟")
     expect(rules).to_contain_text("每月任务 手动领取")
     expect(rules).to_contain_text("悬赏任务 自动领取")
     settings.click()
@@ -157,6 +180,7 @@ def smoke(browser):
     submit.click()
     expect(rules).to_contain_text("每月任务 已暂停")
     expect(rules).to_contain_text("悬赏任务 已暂停")
+    expect(sync).to_have_attribute("title", "只刷新任务状态")
     settings.click()
     expect(page.locator("dialog")).to_contain_text("已加密保存密码")
     no_overflow()
@@ -168,7 +192,7 @@ def smoke(browser):
     page.keyboard.press("Escape")
     expect(password).to_have_count(0)
     assert changes == ["/api/accounts"] + [
-        "/api/accounts/first" + suffix for suffix in ["/sms", "/verify", "", "/claim", ""]
+        "/api/accounts/first" + suffix for suffix in ["/sms", "/verify", "/sync", "", "/claim", ""]
     ]
     assert not errors
     page.close()

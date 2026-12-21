@@ -75,7 +75,11 @@ func TestWebAPI(t *testing.T) {
 	if json.Unmarshal([]byte(raw), &result) != nil || result.State != "online" || !result.Snapshot.Tasks[0].CanClaim {
 		t.Fatal("failed to verify")
 	}
-	call("PUT", path, `{"auto_monthly":true,"auto_invite":true,"auto_daily":false}`, 200)
+	call("PUT", path, `{"interval":-1}`, 422)
+	call("PUT", path, `{"interval":0}`, 422)
+	call("PUT", path, `{"interval":1441}`, 422)
+	call("PUT", path, `{"interval":0.5}`, 422)
+	call("PUT", path, `{"auto_monthly":true,"auto_invite":true,"auto_daily":false,"interval":1}`, 200)
 	saved, err := os.ReadFile(filepath.Join(dir, result.ID+".account"))
 	if err != nil {
 		t.Fatal(err)
@@ -90,13 +94,13 @@ func TestWebAPI(t *testing.T) {
 	if json.Unmarshal([]byte(raw), &result) != nil || !result.AutoMonthly || !result.AutoInvite || result.AutoDaily || result.State != "online" {
 		t.Fatal("settings not preserved")
 	}
-	if !slices.Equal(campus.calls, []string{"password", "sms", "verified"}) {
-		t.Fatal("unexpected login or claim after sync")
+	if result.NextCheck == 0 || result.Interval != 1 || !result.Snapshot.Tasks[0].Claimed || !slices.Equal(campus.calls, []string{"password", "sms", "verified", "claim"}) {
+		t.Fatal("manual sync should use the saved rules once and keep the timer")
 	}
 	payload, _ := json.Marshal(claim{"wifi", result.Snapshot.Tasks[0].Period})
 	raw = call("POST", path+"/claim", string(payload), 200)
-	if !campus.claimed || !strings.Contains(raw, `"claimed":true`) {
-		t.Fatal("claim did not reach the simulated site")
+	if !campus.claimed || !strings.Contains(raw, `"claimed":true`) || len(campus.calls) != 4 {
+		t.Fatal("an already claimed task must not be resubmitted")
 	}
 	call("POST", path+"/forget", "{}", 200)
 	raw = call("POST", path+"/login", `{"password":"test-only","remember":true}`, 200)
@@ -107,6 +111,32 @@ func TestWebAPI(t *testing.T) {
 	handler = start()
 	if strings.TrimSpace(call("GET", "/api/accounts", "", 200)) != "[]" {
 		t.Fatal("deleted record reappeared")
+	}
+}
+
+func TestIntervalInput(t *testing.T) {
+	for _, interval := range []int{-1, 0, 1, 2, 4, 5, 15, 1440, 1441} {
+		for _, action := range []string{"add", "settings"} {
+			body := map[string]any{"interval": interval}
+			if action == "add" {
+				body["username"], body["password"] = "demo01", "test-only"
+			}
+			data, _ := json.Marshal(body)
+			c, ok := parseCommand(action, "", data)
+			if ok != (interval >= 1 && interval <= 1440) {
+				t.Fatalf("%s validation failed for interval %d", action, interval)
+			}
+			if !ok {
+				continue
+			}
+			s := c.settings
+			if c.create != nil {
+				s = c.create.Settings
+			}
+			if s.Interval != interval {
+				t.Fatalf("%s changed interval %d to %d", action, interval, s.Interval)
+			}
+		}
 	}
 }
 

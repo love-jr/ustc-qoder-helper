@@ -43,15 +43,28 @@ func (a *Account) pause(msg string) {
 	a.NextCheck = 0
 	a.log("warn", msg)
 }
-func (a *Account) schedule() {
-	a.NextCheck = 0
-	if a.Enabled && (a.State == "online" || a.State == "error") {
-		delay := a.Interval * 60
-		if a.Failures > 0 {
-			delay = max(delay, 300<<min(a.Failures, 6))
-		}
-		a.NextCheck = time.Now().Unix() + int64(delay)
+
+func (a *Account) canSchedule() bool {
+	return a.Enabled && (a.State == "online" || a.State == "error")
+}
+
+func (a *Account) schedule(keepEarlier bool) {
+	if !a.canSchedule() {
+		a.NextCheck = 0
+		return
 	}
+	delay := a.Interval * 60
+	if a.Failures > 0 {
+		delay = max(delay, 300<<min(a.Failures, 6))
+	}
+	now := time.Now().Unix()
+	next := now + int64(delay)
+	// A successful extra check must not postpone a future timer. If it
+	// overlapped an already due check, count it as that round instead.
+	if keepEarlier && a.State == "online" && a.NextCheck > now {
+		next = min(next, a.NextCheck)
+	}
+	a.NextCheck = next
 }
 func (a *Account) accept(snapshot *Board) {
 	now := time.Now()
@@ -208,7 +221,7 @@ func (h *helper) acquire(c command) (*record, error) {
 }
 func (r *record) due() bool {
 	a := r.account
-	return a.Enabled && (a.State == "online" || a.State == "error") && a.NextCheck != 0 && a.NextCheck <= time.Now().Unix()
+	return a.canSchedule() && a.NextCheck != 0 && a.NextCheck <= time.Now().Unix()
 }
 
 func (h *helper) execute(c command) (view, error) {
@@ -239,7 +252,7 @@ func (h *helper) execute(c command) (view, error) {
 			<-h.slots
 		}
 		if c.action != "sms" && c.action != "forget" {
-			a.schedule()
+			a.schedule(c.action == "sync")
 		}
 		if err == nil {
 			err = h.db.save(&a)
@@ -347,7 +360,9 @@ func (h *helper) run(a *Account, c command, s session) (session, error) {
 	switch c.action {
 	case "claim":
 		_, err = h.issue(a, s, c.claim, false)
-	case "auto":
+	case "auto", "sync":
+		// Reuse the board just fetched. Both triggers share eligibility,
+		// account locking, claim guards, and the per-round attempt limit.
 		tried := make(map[string]bool)
 		for {
 			t := a.nextTask(tried)
@@ -360,6 +375,9 @@ func (h *helper) run(a *Account, c command, s session) (session, error) {
 			if err != nil || !more {
 				break
 			}
+		}
+		if c.action == "sync" && len(tried) == 0 && a.Enabled && (a.AutoDaily || a.AutoMonthly || a.AutoInvite) {
+			a.Message = "已同步，当前没有符合自动领取条件的任务"
 		}
 	}
 	a.Storage = s.Persist()

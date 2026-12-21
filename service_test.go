@@ -201,16 +201,19 @@ func TestScheduleManualOperations(t *testing.T) {
 	s := defaults()
 	s.AutoDaily, s.AutoMonthly, s.AutoInvite = true, true, true
 	h, id, p := startScheduleTest(t, s)
-	v := serviceCall(t, h, command{action: "sync", id: id})
+	v := serviceCall(t, h, command{action: "login", id: id, credentials: credentials{Password: "test-only"}})
 	p.expect(t, "read")
 	raw, err := json.Marshal(v)
 	if err != nil || strings.Contains(string(raw), "private-test-") {
 		t.Fatal("public view must not expose credentials or cookies")
 	}
-	serviceCall(t, h, command{action: "login", id: id, credentials: credentials{Password: "test-only"}})
-	p.expect(t, "read")
 	s.Enabled = false
 	serviceCall(t, h, command{action: "settings", id: id, settings: s})
+	v = serviceCall(t, h, command{action: "sync", id: id})
+	p.expect(t, "read")
+	if v.NextCheck != 0 {
+		t.Fatal("a paused account must remain paused after manual sync")
+	}
 	runDueCheck(h, id)
 	p.expect(t)
 	c := command{action: "claim", id: id, claim: claim{Task: "wifi", Period: "2000-01"}}
@@ -228,6 +231,60 @@ func TestScheduleManualOperations(t *testing.T) {
 	if !findTask(v.Snapshot, "wifi").Claimed || v.NextCheck != 0 {
 		t.Fatal("manual claim should remain confirmed while scheduling is paused")
 	}
+}
+
+func TestSyncRunsRulesOnceBeforeDueTime(t *testing.T) {
+	s := defaults()
+	s.AutoDaily, s.AutoCheckin = true, true
+	h, id, p := startScheduleTest(t, s)
+	next := time.Now().Add(4 * time.Minute).Unix()
+	h.records[id].account.NextCheck = next
+	p.afterClaim = "849"
+	v := serviceCall(t, h, command{action: "sync", id: id})
+	p.expect(t, "read", "checkin", "refresh")
+	if v.NextCheck != next || !findTask(v.Snapshot, "checkin").Claimed || findTask(v.Snapshot, "card").Claimed {
+		t.Fatal("sync must check in immediately, re-evaluate usage and preserve the timer")
+	}
+	h.tick()
+	p.expect(t)
+	p.usage = "900"
+	v = serviceCall(t, h, command{action: "sync", id: id})
+	p.expect(t, "read", "card", "refresh")
+	if v.NextCheck != next {
+		t.Fatal("a second sync postponed the timer")
+	}
+}
+
+func TestSyncAtDueTimeConsumesPendingCheck(t *testing.T) {
+	s := defaults()
+	s.AutoInvite = true
+	s.Interval = 1
+	h, id, p := startScheduleTest(t, s)
+	h.records[id].account.NextCheck = time.Now().Unix() - 1
+	before := time.Now().Unix()
+	v := serviceCall(t, h, command{action: "sync", id: id})
+	h.tick()
+	p.expect(t, "read", "findcard", "refresh")
+	if v.NextCheck < before+60 || v.NextCheck > time.Now().Unix()+60 {
+		t.Fatal("one-minute interval should start after the current round")
+	}
+}
+
+func TestSyncRespectsQuotaAndInactiveCategories(t *testing.T) {
+	s := defaults()
+	s.AutoMonthly = true
+	h, id, p := startScheduleTest(t, s)
+	p.usage = "849"
+	v := serviceCall(t, h, command{action: "sync", id: id})
+	p.expect(t, "read")
+	if !strings.Contains(v.Message, "没有符合自动领取条件") {
+		t.Fatal("immediate check should report that nothing qualified")
+	}
+	p.usage = "850"
+	serviceCall(t, h, command{action: "sync", id: id})
+	p.expect(t, "read", "wifi", "refresh")
+	serviceCall(t, h, command{action: "sync", id: id})
+	p.expect(t, "read")
 }
 
 func TestScheduleUncertainClaimsSurviveRestart(t *testing.T) {

@@ -65,7 +65,7 @@ func decode(data []byte, dest any) bool {
 }
 
 func (s Settings) valid() bool {
-	return s.Threshold >= 0 && s.Threshold <= 100 && s.Interval >= 5 && s.Interval <= 1440 && utf8.RuneCountInString(s.Label) <= 32
+	return s.Threshold >= 0 && s.Threshold <= 100 && s.Interval >= 1 && s.Interval <= 1440 && utf8.RuneCountInString(s.Label) <= 32
 }
 func (c credentials) valid() bool {
 	return c.Password != "" && utf8.RuneCountInString(c.Password) <= 256

@@ -138,7 +138,7 @@ function render() {
   const heading = `<div class="between title"><div><h1>${tab === "board" ? "任务看板" : "操作记录"}</h1>
       <p>${h(a.username)} · ${a.checked_at ? "同步于 " + fmt(a.checked_at, true) : "尚未同步"}</p></div>
       <div class="buttons"><button class="outline" data-do="settings" aria-label="账号设置">${icon("settings")}<span class="settings-text">设置</span></button>
-      <button class="primary" data-do="sync" ${busy ? "disabled" : ""}>${icon("sync", busy ? "spin" : "")}${busy ? "同步中" : "立即同步"}</button></div></div>`;
+      <button class="primary" data-do="sync" title="${a.enabled ? "刷新任务并按已开启的规则领取" : "只刷新任务状态"}" ${busy ? "disabled" : ""}>${icon("sync", busy ? "spin" : "")}${busy ? "同步中" : "立即同步"}</button></div></div>`;
   const notice =
     a.state === "online" && !a.message.includes("待核实")
       ? ""
@@ -245,9 +245,9 @@ function options(a = {}) {
     <label class="check switch"><span>跟随官网阈值<small>读取失败时用自定值，始终遵守官网门槛</small></span><input name="follow_site" type="checkbox" ${checked(a.follow_site ?? true)}></label>
     <div class="two">
       <label>自定阈值（%）<input name="threshold" type="number" min="0" max="100" step="0.01" required value="${a.threshold ?? 85}"></label>
-      <label>间隔（分钟）<input name="interval" type="number" min="5" max="1440" required value="${a.interval ?? 15}"></label>
+      <label>间隔（分钟）<input name="interval" type="number" min="1" max="1440" step="1" required value="${a.interval ?? 15}"></label>
     </div>
-    <label class="check switch"><span>定时检查<small>关闭后暂停所有自动领取，仍可手动同步和领取</small></span><input name="enabled" type="checkbox" ${checked(a.enabled ?? true)}></label>
+    <label class="check switch"><span>定时检查<small>开启后，「立即同步」也会按规则领取。关闭后只刷新状态，仍可手动领取。</small></span><input name="enabled" type="checkbox" ${checked(a.enabled ?? true)}></label>
     <section class="claim-options" aria-labelledby="claim-title">
       <div><h3 id="claim-title">自动领取</h3>
       <small>按每日、每月、悬赏顺序领取。每日任务中签到优先，每次领取后复核额度。</small></div>
