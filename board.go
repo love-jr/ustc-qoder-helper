@@ -67,7 +67,12 @@ var (
 	boardID       = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 	claimedTag    = regexp.MustCompile("已领取|已兑换|已领过|今日已领|本周期已领")
 	incompleteTag = regexp.MustCompile("未完成|还没|未签到|未达成")
-	quotaPair     = regexp.MustCompile(`(\d[\d,]*(?:\.\d+)?)\s*/\s*(\d[\d,]*(?:\.\d+)?)`)
+	taskState     = regexp.MustCompile(`^(?:今日|今天|本月|本周期)?(?:已完成|未完成|还没签到|未签到|未达成|已领取|已领过|已领|已兑换)$`)
+	taskReward    = regexp.MustCompile(`(?i)\+\s*\d[\d,]*(?:\s*(?:credits?|积分))?\s*$`)
+	quotaPair     = regexp.MustCompile(`(\d[\d,]*(?:\.\d+)?)\s*[/／]\s*(\d[\d,]*(?:\.\d+)?)`)
+	quotaField    = regexp.MustCompile(`席位额度|已领共享额度|总额度已用`)
+	quotaLimit    = regexp.MustCompile(`(?:领取门槛|领取阈值)\s*[：:]?\s*(\d+(?:\.\d+)?)\s*[%％]`)
+	zeroGrant     = regexp.MustCompile(`^\s*[：:]?\s*0(?:\s|$)`)
 	percentText   = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*[%％]`)
 	markerLeft    = regexp.MustCompile(`(?:^|;)\s*left\s*:\s*(\d+(?:\.\d+)?)\s*%`)
 	initialTitle  = regexp.MustCompile(`(?i)^可(?:以)?领取\s*(?:首笔(?:额度)?|首次额度)\s*([1-9][0-9]{0,8}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2})\s*(?:credits?|积分)$`)
@@ -92,7 +97,7 @@ func boardText(s *goquery.Selection) string {
 			if text := strings.TrimSpace(n.Data); text != "" {
 				parts = append(parts, text)
 			}
-		} else if n.Data != "script" && n.Data != "style" {
+		} else if n.Data != "script" && n.Data != "style" && n.Data != "template" && n.Data != "svg" {
 			for child := n.FirstChild; child != nil; child = child.NextSibling {
 				visit(child)
 			}
@@ -137,32 +142,41 @@ func claimToken(form *goquery.Selection) string {
 	return form.Find("input[name=csrf]").First().AttrOr("value", "")
 }
 
-// Some themes add decorative HP/MP/XP badges to the personal quota labels.
-// Keep exact label matching so that shared-pool figures cannot stand in for them.
-func quotaLabel(stat *goquery.Selection) string {
-	return boardText(stat.Find(".k").First().Contents().Not(".wow-bar-badge, svg, [aria-hidden=true]"))
+// A theme may wrap the submit form in several layers. Do not borrow a
+// heading, status or CSRF token from another form.
+func formContainer(form *goquery.Selection, match func(*goquery.Selection) bool) *goquery.Selection {
+	for row := form.Parent(); row.Length() != 0 && !row.Is("html, body, main"); row = row.Parent() {
+		if row.Find("form[data-task]").Length() != 1 {
+			break
+		}
+		if match(row) {
+			return row
+		}
+		if row.Is(".task, .next, article") {
+			break
+		}
+	}
+	return form.Slice(0, 0)
 }
 
 // The portal uses an explicitly empty data-task on a dedicated form above
 // the task list. Neither the quota size nor a generic empty form implies it.
 func readInitial(doc *goquery.Document) (*InitialGrant, string) {
-	panel := doc.Find(".card.me .next").FilterFunction(func(_ int, el *goquery.Selection) bool {
-		return initialTitle.MatchString(boardText(el.Find(".t")))
+	form := doc.Find(`form[data-task=""]`)
+	titles := doc.Find(".t, h2, h3, h4, span, strong, [role=heading]").FilterFunction(func(_ int, el *goquery.Selection) bool {
+		return initialTitle.MatchString(boardText(el)) && el.Closest("form, template, [hidden]").Length() == 0
 	})
-	if panel.Length() == 0 && !initialLock.MatchString(boardText(doc.Find(".task .why"))) &&
+	if titles.Length() == 0 && !initialLock.MatchString(boardText(doc.Find(".why, span, small, [role=status]"))) &&
 		!initialWait.MatchString(boardText(doc.Find(".card.me .next.wait .t"))) {
 		return nil, ""
 	}
 	g := &InitialGrant{Reason: "官网尚未开放首次额度"}
-	if m := initialTitle.FindStringSubmatch(boardText(panel.Find(".t"))); m != nil {
+	if m := initialTitle.FindStringSubmatch(boardText(titles.First())); m != nil {
 		g.Amount, _ = strconv.ParseInt(strings.ReplaceAll(m[1], ",", ""), 10, 32)
 	}
 	// Only apply the full-seat rule when the site advertises this step.
 	// Use exact balances, not the rounded percentage or the task threshold.
-	seat := doc.Find(".stat").FilterFunction(func(_ int, stat *goquery.Selection) bool {
-		return quotaLabel(stat) == "席位额度"
-	})
-	used, total := readQuotaPair(boardText(seat.Find(".v").First()))
+	used, total := readQuotaPair(personalFigures(doc).seat)
 	if used == nil {
 		used, total = readQuotaPair(boardText(doc.Find(".px-used").First()))
 	}
@@ -174,8 +188,13 @@ func readInitial(doc *goquery.Document) (*InitialGrant, string) {
 		g.Reason = "用满席位额度后，才能领取首次额度"
 		return g, ""
 	}
-	form := panel.Find(`form[data-task=""]`)
-	if panel.Length() != 1 || !panel.HasClass("go") || form.Length() != 1 || g.Amount <= 0 {
+	if form.Length() != 1 || g.Amount <= 0 {
+		return g, ""
+	}
+	panel := formContainer(form, func(row *goquery.Selection) bool {
+		return row.HasSelection(titles.First()).Length() == 1
+	})
+	if panel.Length() == 0 || panel.HasClass("next") && !panel.HasClass("go") {
 		return g, ""
 	}
 	token := claimToken(form)
@@ -183,6 +202,34 @@ func readInitial(doc *goquery.Document) (*InitialGrant, string) {
 		g.CanClaim, g.Reason = true, ""
 	}
 	return g, token
+}
+
+// Only explicit task state text can replace a missing status badge. Do not
+// infer completion from the reward amount or words inside the instructions.
+func taskStatus(card *goquery.Selection) string {
+	if status := boardText(card.Find(".tag")); status != "" {
+		return status
+	}
+	for _, el := range card.Find("span, small, strong, div, [role=status]").EachIter() {
+		if el.ParentsUntilSelection(card).Filter("details, form, button, p, a, h2, h3, h4, h5, h6").Length() == 0 {
+			if status := boardText(el); taskState.MatchString(status) {
+				return status
+			}
+		}
+	}
+	return ""
+}
+
+func taskReason(card *goquery.Selection, status string) string {
+	if reason := boardText(card.Find(".why").First()); reason != "" {
+		return reason
+	}
+	for _, el := range card.ChildrenFiltered("span, small, [role=note]").EachIter() {
+		if text := boardText(el); text != "" && text != status && !taskReward.MatchString(text) {
+			return text
+		}
+	}
+	return ""
 }
 
 func parseBoard(body string, now time.Time) (*Board, error) {
@@ -194,29 +241,39 @@ func parseBoard(body string, now time.Time) (*Board, error) {
 	board := &Board{Quota: parseQuota(doc), Initial: initial, Tasks: []Task{}}
 	seen := make(map[string]bool)
 	group := "other"
-	for _, card := range doc.Find(".group, .task").EachIter() {
-		if card.HasClass("group") {
-			group = groupCategory(card)
+	for _, form := range doc.Find(".group, form[data-task]").EachIter() {
+		if form.HasClass("group") {
+			group = groupCategory(form)
 			continue
 		}
-		form := card.Find("form[data-task]").First()
 		id := form.AttrOr("data-task", "")
-		title := card.Find("h3").First()
-		if title.Length() == 0 || !boardID.MatchString(id) {
+		if !boardID.MatchString(id) {
 			continue
 		}
 		if seen[id] {
 			return nil, errors.New("发现重复的任务编号，请在官网核对任务")
 		}
 		seen[id] = true
-		category := cmp.Or(card.AttrOr("data-cat", ""), group)
+		const heading = "h2, h3, h4, h5, h6, [role=heading]"
+		card := formContainer(form, func(row *goquery.Selection) bool { return row.Find(heading).Length() != 0 })
+		title := card.Find(heading).First()
+		if title.Length() == 0 {
+			continue
+		}
+		category := cmp.Or(form.Closest("[data-cat]").AttrOr("data-cat", ""), group)
 		switch category {
 		case "daily", "monthly", "invite":
 		default:
 			category = "other"
 		}
-		reward := card.Find(".amt").First().Remove()
-		status := boardText(card.Find(".tag"))
+		reward := boardText(card.Find(".amt").First().Remove())
+		name := boardText(title)
+		if reward == "" {
+			reward = taskReward.FindString(name)
+			name = strings.TrimSpace(strings.TrimSuffix(name, reward))
+		}
+		status := taskStatus(card)
+		desc := cmp.Or(boardText(card.Find(".desc").First()), boardText(card.ChildrenFiltered("p").First()))
 		claimed := claimedTag.MatchString(status) || card.ParentsFiltered(".done").Length() > 0
 		var done *bool
 		incomplete := incompleteTag.MatchString(status)
@@ -227,13 +284,13 @@ func parseBoard(body string, now time.Time) (*Board, error) {
 		}
 		board.Tasks = append(board.Tasks, Task{
 			ID:          id,
-			Title:       boardClip(boardText(title), 120),
+			Title:       boardClip(name, 120),
 			Category:    category,
 			Period:      periodFor(category, now),
-			Description: boardClip(boardText(card.Find(".desc").First()), 260),
-			Amount:      boardClip(boardText(reward), 32),
+			Description: boardClip(desc, 260),
+			Amount:      boardClip(reward, 32),
 			Status:      boardClip(status, 100),
-			Why:         boardClip(boardText(card.Find(".why").First()), 260),
+			Why:         boardClip(taskReason(card, status), 260),
 			Done:        done,
 			Claimed:     claimed,
 			Enabled:     claimToken(form) != "",
@@ -264,46 +321,114 @@ func quotaDecimal(r *big.Rat) *string {
 	return &s
 }
 
-func parseQuota(doc *goquery.Document) Quota {
-	q := Quota{Mode: "unknown"}
-	current := boardText(doc.Find(".px-used").First())
-	used, total := readQuotaPair(current)
-	marker := doc.Find(".px-meter b").First()
-	var siteText, seat, shared, granted string
-	for _, stat := range doc.Find(".stat").EachIter() {
-		switch quotaLabel(stat) {
-		case "总额度已用":
-			if current == "" {
-				current = boardText(stat.Find(".v").First())
+type figures struct {
+	seat, shared, rate, marker, limit string
+	noGrant                           bool
+}
+
+// Read only the value that belongs to this label. A threshold percentage
+// must never be used as the current usage percentage.
+func (f *figures) readField(key, value string, row *goquery.Selection) bool {
+	switch key {
+	case "席位额度":
+		if quotaPair.MatchString(value) {
+			f.seat = value
+			return true
+		}
+	case "已领共享额度":
+		if quotaPair.MatchString(value) {
+			f.shared = value
+			return true
+		}
+		if zeroGrant.MatchString(value) || boardText(row.Find(".v").First()) == "0" {
+			f.noGrant = true
+			return true
+		}
+	case "总额度已用":
+		if m := quotaLimit.FindStringSubmatchIndex(value); m != nil {
+			f.limit = value[m[2]:m[3]]
+			value = value[:m[0]]
+		}
+		if percentText.MatchString(value) || quotaPair.MatchString(value) {
+			f.rate = value
+		}
+		if mark := row.Find(".mark").First().AttrOr("style", ""); mark != "" {
+			f.marker = mark
+		}
+		return f.rate != "" && (f.limit != "" || f.marker != "")
+	}
+	return false
+}
+
+// Locate each personal balance by its meaning. The smallest enclosing row
+// with both the label and the value works even when all CSS classes change.
+// Never cross into a neighbouring field, the global pool or a task description.
+func personalFigures(doc *goquery.Document) figures {
+	var f figures
+	for _, label := range doc.Find("*").EachIter() {
+		node := label.Get(0)
+		var key string
+		for child := node.FirstChild; child != nil && key == ""; child = child.NextSibling {
+			if child.Type == html.TextNode {
+				key = quotaField.FindString(child.Data)
 			}
-			if marker.Length() == 0 {
-				marker = stat.Find(".mark").First()
+		}
+		if key == "" || label.Closest("script, style, template, svg, .task, .pkg, #px-pool, [hidden], form, [data-cat]").Length() != 0 {
+			continue
+		}
+		if label.Closest("article, li").Find(`form[data-task]:not([data-task=""])`).Length() != 0 {
+			continue
+		}
+		for row := label; row.Length() != 0 && !row.Is("body, html, main"); row = row.Parent() {
+			if row.Find("form[data-task]").Length() != 0 {
+				break
 			}
-			siteText = boardText(stat.Find(".s").First())
-		case "席位额度":
-			seat = boardText(stat.Find(".v").First())
-		case "已领共享额度":
-			granted = boardText(stat.Find(".v").First())
-			shared = boardText(stat.Find(".s").First())
+			field := row
+			if row.Is("dt") && row.Next().Is("dd") {
+				field = row.AddSelection(row.Next())
+			}
+			text := boardText(field)
+			if len(quotaField.FindAllString(text, 2)) != 1 || strings.Contains(text, "共享池") || len(quotaPair.FindAllString(text, 2)) > 1 {
+				break
+			}
+			_, value, _ := strings.Cut(text, key)
+			if f.readField(key, value, field) || row.Is(".stat, tr, dt") {
+				break
+			}
 		}
 	}
+	return f
+}
+
+func parseQuota(doc *goquery.Document) Quota {
+	q := Quota{Mode: "unknown"}
+	f := personalFigures(doc)
+	current := f.rate
+	used, total := readQuotaPair(current)
 	// Only these two personal balances can be combined. Never use pool totals.
 	if used == nil {
-		su, st := readQuotaPair(seat)
-		ru, rt := readQuotaPair(shared)
+		su, st := readQuotaPair(f.seat)
+		ru, rt := readQuotaPair(f.shared)
 		if su != nil && ru != nil {
 			used, total = su.Add(su, ru), st.Add(st, rt)
-		} else if su != nil && granted == "0" {
+		} else if su != nil && f.noGrant {
 			// Before the first grant the portal omits the shared usage pair.
 			used, total = su, st
 		}
 	}
-	match := markerLeft.FindStringSubmatch(marker.AttrOr("style", ""))
-	if match == nil {
-		match = percentText.FindStringSubmatch(siteText)
+	// Some pages also supply an explicit personal total above the stats.
+	if used == nil {
+		summary := boardText(doc.Find(".px-used").First())
+		used, total = readQuotaPair(summary)
+		current = cmp.Or(current, summary)
 	}
-	if match != nil {
-		if threshold, err := strconv.ParseFloat(match[1], 64); err == nil && threshold <= 100 {
+	if f.limit == "" {
+		if match := markerLeft.FindStringSubmatch(cmp.Or(f.marker, doc.Find(".px-meter b").First().AttrOr("style", ""))); match != nil {
+			f.limit = match[1]
+		}
+	}
+	if f.limit != "" {
+		if threshold, err := strconv.ParseFloat(f.limit, 64); err == nil && threshold <= 100 {
 			q.SiteThreshold = &threshold
 		}
 	}

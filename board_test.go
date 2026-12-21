@@ -187,6 +187,85 @@ func TestClassicSeatWithoutSharedGrant(t *testing.T) {
 	}
 }
 
+func TestBoardWithoutRecognisedStyles(t *testing.T) {
+	// Keep the site's field meanings and form contract, but change the
+	// layout, decoration, labels' order and every presentation class.
+	stats := `<main data-theme="unseen">
+	<aside>共享池已用 99,999 / 100,000</aside>
+	<section class="summary-redesign">
+	  <article><header><b>进度</b> 总额度已用</header><strong>85%</strong><small>领取门槛：85％</small></article>
+	  <article><header><i>★</i> 已领共享额度</header><em>7,000</em><div>已用 <b>5,490</b> ／ 7,000 · 上限 100,000</div></article>
+	  <article><header>席位额度 <i>基础</i></header><span>3,000</span><small>/ 3,000</small></article>
+	</section></main>`
+	cards := `<details open><article data-cat="monthly">
+	<h4>连校园网 <em>+1,000</em></h4><p>本月登录一次</p>
+	<div><small>已完成</small><form data-task="wifi"><input name="csrf" value="mock">
+	<button>领取</button></form></div>
+	</article></details>
+	<article data-cat="invite">
+	<h2>邀请</h2><details><summary>说明</summary><span>已完成</span></details>
+	<form data-task="invite"><input name="csrf" value="mock"><button>领取</button></form>
+	</article>`
+	for _, used := range []string{"5,490", "5,500"} {
+		b := assess(boardFixture(t, strings.Replace(stats, "5,490", used, 1), cards), 60, nil, true, boardTime)
+		if b.Quota.Mode != "exact" || *b.Quota.Total != "10000" || b.Quota.Threshold != 85 || len(b.Tasks) != 2 {
+			t.Fatalf("new layout lost quota or tasks: %+v", b)
+		}
+		wifi := b.Tasks[0]
+		if wifi.Category != "monthly" || wifi.Title != "连校园网" || wifi.Description != "本月登录一次" ||
+			wifi.Amount != "+1,000" || wifi.Done == nil || !*wifi.Done || wifi.CanClaim != (used == "5,500") {
+			t.Fatalf("unexpected task for %s: %+v", used, wifi)
+		}
+		if b.Tasks[1].CanClaim || b.Tasks[1].Done != nil {
+			t.Fatal("instructions cannot prove task completion")
+		}
+	}
+}
+
+func TestSemanticBalanceRows(t *testing.T) {
+	page := `<dl><dt>总额度已用</dt><dd>90% <em>领取阈值 90.5%</em></dd>
+	<dt><i>★</i>已领共享额度</dt><dd>已用 604.9 / 700</dd>
+	<dt>席位额度</dt><dd>300 / 300</dd></dl>`
+	b := assess(boardFixture(t, page, ""), 85, nil, true, boardTime)
+	if b.Quota.Mode != "exact" || *b.Quota.Rate != "90.49" || b.Quota.Threshold != 90.5 || b.Tasks[0].CanClaim {
+		t.Fatal("the actual balance and the threshold must follow their labels")
+	}
+	for _, bad := range []string{
+		`<div>总额度已用 <span>领取门槛 99%</span></div>`,
+		`<div>总额度已用 99 / 100 或 1 / 100</div>`,
+		`<article><h3>示例</h3><span>总额度已用 99%</span><form data-task="demo"></form></article>`,
+	} {
+		b = assess(boardFixture(t, bad, ""), 85, nil, true, boardTime)
+		if b.Quota.Met != nil || b.Tasks[0].CanClaim {
+			t.Fatalf("inferred personal usage from ambiguous values or task copy in %s", bad)
+		}
+	}
+}
+
+func TestUnstyledFirstGrantAndMissingQuota(t *testing.T) {
+	seat := `<section><h4>席位额度</h4><span>3,000 / 3,000</span></section>`
+	grant := `<section><header><strong>可以领取首笔 2,000 credits</strong></header>
+	<form data-task=""><input name="csrf" value="mock"><button>领取</button></form></section>`
+	shared := `<section><h4>已领共享额度</h4><span>0</span><small>本周期还没领过</small></section>`
+	task := `<article data-cat="daily"><h3>签到</h3><div><form data-task="checkin">
+	<input name="csrf" value="test"><button>签到</button></form></div><span>先领上方的首次额度</span></article>`
+	for _, tc := range []struct {
+		offer string
+		can   bool
+	}{{grant, true}, {strings.Replace(grant, "<button>", "<button disabled>", 1), false}, {"", false}} {
+		b := assess(boardFixture(t, seat+shared+tc.offer, task), 85, nil, true, boardTime)
+		if b.Initial == nil || b.Initial.CanClaim != tc.can || b.Tasks[0].CanClaim || b.Quota.Mode != "exact" {
+			t.Fatal("missing initial gate with unfamiliar styles")
+		}
+	}
+	pool := `<section><em>席位额度</em></section><aside>共享池已用 9,500 / 10,000</aside>
+	<script>总额度已用 100%</script><template>席位额度 1,000 / 1,000</template>`
+	b := assess(boardFixture(t, pool+shared, ""), 85, nil, true, boardTime)
+	if b.Quota.Met != nil || b.Tasks[0].CanClaim {
+		t.Fatal("non-personal totals must never unlock rewards")
+	}
+}
+
 func TestTaskCategoriesStatusesAndEligibility(t *testing.T) {
 	cards := strings.Replace(boardCard("card", "daily", "今日已完成"), "<button ", "<button disabled ", 1) +
 		boardCard("checkin", "daily", "今天还没签到") +

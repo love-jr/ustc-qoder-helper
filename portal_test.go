@@ -213,7 +213,7 @@ func TestPortalCookieCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := mockPortal(t, storage, func(req *http.Request) (*http.Response, error) {
-		if c, err := req.Cookie("qseat_sid"); err != nil || c.Value != "simulated" || len(req.Cookies()) != 2 {
+		if req.Header.Get("Cookie") != "qseat_sid=simulated" {
 			t.Fatal("unexpected cookie state")
 		}
 		resp := campusReply(200, campusCard)
@@ -228,8 +228,8 @@ func TestPortalCookieCompatibility(t *testing.T) {
 	}
 }
 
-func TestPortalAlwaysRequestsClassicBoard(t *testing.T) {
-	for _, theme := range []string{"", "auto", "guild", "pixel"} {
+func TestPortalFollowsSiteTheme(t *testing.T) {
+	for _, theme := range []string{"", "auto", "guild", "pixel", "plain", "future-skin"} {
 		state := Storage{}
 		if theme != "" {
 			state.Cookies = []StoredCookie{{Name: "qseat_theme", Value: theme, Domain: "tokenworks.ustc.edu.cn", Path: "/qoder", Expires: -1}}
@@ -237,21 +237,26 @@ func TestPortalAlwaysRequestsClassicBoard(t *testing.T) {
 		calls := 0
 		s := mockPortal(t, state, func(req *http.Request) (*http.Response, error) {
 			if req.Method != http.MethodGet || campusRoute(req.URL) != boardURL {
-				t.Fatal("selecting classic must not require an extra request")
+				t.Fatal("the helper must not submit a theme selection")
 			}
-			if got := req.CookiesNamed("qseat_theme"); len(got) != 1 || got[0].Value != "plain" {
-				t.Fatalf("expected exactly one classic theme cookie for %q", theme)
+			want := theme
+			if calls > 0 {
+				want = "next-theme"
+			}
+			got := req.CookiesNamed("qseat_theme")
+			if want == "" && len(got) != 0 || want != "" && (len(got) != 1 || got[0].Value != want) {
+				t.Fatalf("overrode site preference %q", want)
 			}
 			calls++
 			r := campusReply(200, campusCard)
-			r.Header.Add("Set-Cookie", "qseat_theme=guild; Path=/qoder; Secure")
+			r.Header.Add("Set-Cookie", "qseat_theme=next-theme; Path=/qoder; Secure")
 			return r, nil
 		})
 		if err := s.Open("DEMO01", ""); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.ReadBoard(true); err != nil || calls != 2 || len(s.Persist().Cookies) != 0 {
-			t.Fatal("refresh should pin classic without changing saved session state")
+		if _, err := s.ReadBoard(true); err != nil || calls != 2 {
+			t.Fatal("theme changes must not require extra board requests")
 		}
 	}
 }
