@@ -10,6 +10,61 @@ import (
 
 var boardTime = time.Date(2026, 1, 31, 15, 59, 0, 0, time.UTC)
 
+const initialOffer = `<div class="card me"><div class="next go">
+	<span class="t">可以领取首笔 2,000 credits</span>
+	<form data-task=""><input type="hidden" name="csrf" value="initial-token">
+	<button type="submit">领取</button></form>
+	<span class="d">首次领取无需完成任务。</span></div></div>`
+
+const fullSeat = `<div class="px-used">3,000 / 3,000<span>100.0%</span></div>`
+
+func TestInitialGrantGatesAllTasksIndependently(t *testing.T) {
+	cards := boardCard("checkin", "daily", "未签到") + boardCard("wifi", "monthly", "已完成") + boardCard("gift", "invite", "已完成")
+	for _, used := range []string{"2,550", "2,999.99", "3,000"} {
+		quota := strings.Replace(fullSeat, "3,000", used, 1)
+		b := assess(boardFixture(t, quota+initialOffer, cards), 85, nil, true, boardTime)
+		if b.Initial == nil || b.Initial.Amount != 2000 || b.Initial.CanClaim != (used == "3,000") || len(b.Tasks) != 3 || !*b.Quota.Met {
+			t.Fatalf("unexpected initial grant at %s: %+v", used, b.Initial)
+		}
+		for _, task := range b.Tasks {
+			if task.CanClaim || !strings.Contains(task.Reason, "首次额度") {
+				t.Fatalf("unlocked %s at %s", task.ID, used)
+			}
+		}
+		// If the requirement is withdrawn, use the normal threshold, even
+		// with the same seat balance and an unrelated mention of first use.
+		b = assess(boardFixture(t, quota+`<p>首次使用校园卡</p>`, cards), 85, nil, true, boardTime)
+		if b.Initial != nil || !b.Tasks[0].CanClaim {
+			t.Fatal("a balance alone must not trigger the first grant")
+		}
+	}
+	locked := strings.Replace(cards, "</h3>", `</h3><span class="why">完成任务后可领；先领上方的首次额度</span>`, 1)
+	b := assess(boardFixture(t, fullSeat, locked), 85, nil, true, boardTime)
+	if b.Initial == nil || b.Initial.CanClaim || b.Tasks[1].CanClaim {
+		t.Fatal("a missing form must not bypass the initial lock")
+	}
+}
+
+func TestInitialGrantUsesPortalSeatAndAmount(t *testing.T) {
+	wait := `<div class="card me"><div class="next wait"><span class="t">用满后可领首笔 2,000 credits</span></div></div>`
+	seat := `<div class="stat"><span class="k">席位额度</span><span class="v">3,400 / 4,000</span></div>`
+	b := boardFixture(t, seat+wait, "")
+	if b.Initial == nil || b.Initial.CanClaim || !strings.Contains(b.Initial.Reason, "用满") {
+		t.Fatal("missing prerequisite while waiting for a full seat")
+	}
+	seat = strings.Replace(seat, "3,400", "4,000", 1)
+	b = boardFixture(t, seat+strings.Replace(initialOffer, "2,000 credits", "1,500 Credits", 1), "")
+	if b.Initial == nil || !b.Initial.CanClaim || b.Initial.Amount != 1500 {
+		t.Fatal("the seat size and first grant must come from the site")
+	}
+	normal := `<div class="px-used">3,000 / 5,000</div>
+	<div class="card me"><div class="next wait"><span class="t">总额度用到 85% 可再领</span></div></div>`
+	b = assess(boardFixture(t, normal+seat, ""), 85, nil, true, boardTime)
+	if b.Initial != nil || b.Tasks[0].CanClaim || b.Quota.Gap.String() != "1250" {
+		t.Fatal("the full seat alone must not override the new total after the grant")
+	}
+}
+
 func boardCard(id, category, status string) string {
 	return fmt.Sprintf(`<div class="task" data-cat="%s">
 		<h3>示例%s<span class="amt">+1,000</span></h3>

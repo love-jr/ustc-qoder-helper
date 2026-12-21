@@ -18,9 +18,20 @@ import (
 // Raw snapshots retain the previous JSON schema. Eligibility is evaluated afresh
 // for each request and after every claim, using the current account settings.
 type Board struct {
-	Quota Quota  `json:"quota"`
-	Tasks []Task `json:"tasks"`
+	Quota   Quota         `json:"quota"`
+	Initial *InitialGrant `json:"initial,omitempty"`
+	Tasks   []Task        `json:"tasks"`
 }
+
+// Only present while the portal requires its separate first grant.
+type InitialGrant struct {
+	Amount   int64  `json:"amount"`
+	CanClaim bool   `json:"can_claim"`
+	Reason   string `json:"reason"`
+}
+
+// Outside the allowed task ID alphabet. This key never goes to the portal.
+const initialKey = "@initial"
 
 type Quota struct {
 	Used          *string  `json:"used"`
@@ -59,6 +70,9 @@ var (
 	quotaPair     = regexp.MustCompile(`(\d[\d,]*(?:\.\d+)?)\s*/\s*(\d[\d,]*(?:\.\d+)?)`)
 	percentText   = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*[%％]`)
 	markerLeft    = regexp.MustCompile(`(?:^|;)\s*left\s*:\s*(\d+(?:\.\d+)?)\s*%`)
+	initialTitle  = regexp.MustCompile(`(?i)^可(?:以)?领取\s*(?:首笔(?:额度)?|首次额度)\s*([1-9][0-9]{0,8}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2})\s*(?:credits?|积分)$`)
+	initialLock   = regexp.MustCompile(`先领(?:取)?(?:上方)?(?:的)?(?:首次|首笔)额度`)
+	initialWait   = regexp.MustCompile(`(?:首次额度|首笔(?:额度|\s*\d))`)
 )
 
 func periodFor(category string, now time.Time) string {
@@ -123,12 +137,55 @@ func claimToken(form *goquery.Selection) string {
 	return form.Find("input[name=csrf]").First().AttrOr("value", "")
 }
 
+// The portal uses an explicitly empty data-task on a dedicated form above
+// the task list. Neither the quota size nor a generic empty form implies it.
+func readInitial(doc *goquery.Document) (*InitialGrant, string) {
+	panel := doc.Find(".card.me .next").FilterFunction(func(_ int, el *goquery.Selection) bool {
+		return initialTitle.MatchString(boardText(el.Find(".t")))
+	})
+	if panel.Length() == 0 && !initialLock.MatchString(boardText(doc.Find(".task .why"))) &&
+		!initialWait.MatchString(boardText(doc.Find(".card.me .next.wait .t"))) {
+		return nil, ""
+	}
+	g := &InitialGrant{Reason: "官网尚未开放首次额度"}
+	if m := initialTitle.FindStringSubmatch(boardText(panel.Find(".t"))); m != nil {
+		g.Amount, _ = strconv.ParseInt(strings.ReplaceAll(m[1], ",", ""), 10, 32)
+	}
+	// Only apply the full-seat rule when the site advertises this step.
+	// Use exact balances, not the rounded percentage or the task threshold.
+	seat := doc.Find(".stat").FilterFunction(func(_ int, stat *goquery.Selection) bool {
+		return boardText(stat.Find(".k").First()) == "席位额度"
+	})
+	used, total := readQuotaPair(boardText(seat.Find(".v").First()))
+	if used == nil {
+		used, total = readQuotaPair(boardText(doc.Find(".px-used").First()))
+	}
+	if used == nil || total.Sign() <= 0 {
+		g.Reason = "无法确认席位额度，请在官网核实"
+		return g, ""
+	}
+	if used.Cmp(total) < 0 {
+		g.Reason = "用满席位额度后，才能领取首次额度"
+		return g, ""
+	}
+	form := panel.Find(`form[data-task=""]`)
+	if panel.Length() != 1 || !panel.HasClass("go") || form.Length() != 1 || g.Amount <= 0 {
+		return g, ""
+	}
+	token := claimToken(form)
+	if token != "" {
+		g.CanClaim, g.Reason = true, ""
+	}
+	return g, token
+}
+
 func parseBoard(body string, now time.Time) (*Board, error) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(body))
 	if err != nil {
 		return nil, errors.New("未能解析任务看板")
 	}
-	board := &Board{Quota: parseQuota(doc)}
+	initial, _ := readInitial(doc)
+	board := &Board{Quota: parseQuota(doc), Initial: initial, Tasks: []Task{}}
 	seen := make(map[string]bool)
 	group := "other"
 	for _, card := range doc.Find(".group, .task").EachIter() {
@@ -176,7 +233,7 @@ func parseBoard(body string, now time.Time) (*Board, error) {
 			Enabled:     claimToken(form) != "",
 		})
 	}
-	if len(board.Tasks) == 0 {
+	if len(board.Tasks) == 0 && initial == nil {
 		return nil, errors.New("未读到任务卡片，请在官网检查席位、页面或登录状态")
 	}
 	return board, nil
@@ -315,6 +372,18 @@ func assess(board *Board, threshold float64, guards map[string]Guard, followSite
 		return nil
 	}
 	q := evaluateQuota(board.Quota, threshold, followSite)
+	var initial *InitialGrant
+	if board.Initial != nil {
+		g := *board.Initial
+		if guard, held := guards[initialKey]; held {
+			g.CanClaim = false
+			g.Reason = "首次额度提交结果待核实，请在官网确认"
+			if guard.State == "confirmed" {
+				g.Reason = "首次额度已领取，等待官网更新"
+			}
+		}
+		initial = &g
+	}
 	tasks := slices.Clone(board.Tasks)
 	for i := range tasks {
 		t := &tasks[i]
@@ -332,6 +401,8 @@ func assess(board *Board, threshold float64, guards map[string]Guard, followSite
 			t.Reason = "上次提交结果未确认，请在官网核实"
 		case t.Period != periodFor(t.Category, now):
 			t.Reason = "任务周期已变化，请重新同步"
+		case initial != nil:
+			t.Reason = "需先领取首次额度"
 		case !checkin && (t.Done == nil || !*t.Done):
 			t.Reason = cmp.Or(t.Why, t.Status, "无法确认任务完成情况")
 		case q.Met == nil || !*q.Met:
@@ -343,5 +414,5 @@ func assess(board *Board, threshold float64, guards map[string]Guard, followSite
 		}
 		t.CanClaim = t.Reason == ""
 	}
-	return &Board{Quota: q, Tasks: tasks}
+	return &Board{Quota: q, Initial: initial, Tasks: tasks}
 }

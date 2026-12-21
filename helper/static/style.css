@@ -612,6 +612,28 @@ aside .accounts {
 .stat .mobile-summary {
   display: none;
 }
+.initial-grant {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 22px;
+  margin-bottom: 18px;
+  border-color: #c5e5dc;
+  background: #f4fcf8;
+}
+.initial-grant > svg {
+  color: var(--green);
+  width: 24px;
+  height: 24px;
+}
+.initial-grant .reward {
+  margin-left: 6px;
+}
+.initial-grant p {
+  margin-top: 3px;
+  font-size: 13px;
+}
 .board {
   padding: 0 24px 8px;
 }
@@ -997,6 +1019,14 @@ dialog .divider {
     padding: 0 0 0 10px;
     border-top: 0;
     border-left: 1px solid var(--line);
+  }
+  .initial-grant {
+    grid-template-columns: auto 1fr;
+    margin-bottom: 14px;
+    padding: 16px;
+  }
+  .initial-grant button {
+    grid-column: 1 / -1;
   }
   .task {
     grid-template-columns: 34px 1fr auto;

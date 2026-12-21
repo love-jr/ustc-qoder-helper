@@ -114,6 +114,35 @@ func TestWebAPI(t *testing.T) {
 	}
 }
 
+func TestManualInitialGrantAPI(t *testing.T) {
+	h, id, p := startScheduleTest(t, defaults())
+	p.initialHTML, p.afterClaim = fullSeat+initialOffer, "600"
+	handler := h.handler()
+	post := func(action, body string, want int) string {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/api/accounts/"+id+"/"+action, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Qoder-UI", "1")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != want || strings.Contains(w.Body.String(), "initial-token") {
+			t.Fatalf("unexpected response to %s: %d", action, w.Code)
+		}
+		return w.Body.String()
+	}
+	post("claim", `{"task":"","period":"once"}`, 422)
+	post("claim-initial", `{"task":"checkin"}`, 422)
+	p.expect(t)
+	if !strings.Contains(post("sync", "{}", 200), `"initial":{"amount":2000,"can_claim":true`) {
+		t.Fatal("initial grant missing from the snapshot")
+	}
+	p.expect(t, "read")
+	if strings.Contains(post("claim-initial", "{}", 200), `"initial":`) {
+		t.Fatal("the initial grant should disappear after the portal unlocks")
+	}
+	p.expect(t, "read", initialKey, "refresh")
+}
+
 func TestIntervalInput(t *testing.T) {
 	for _, interval := range []int{-1, 0, 1, 2, 4, 5, 15, 1440, 1441} {
 		for _, action := range []string{"add", "settings"} {

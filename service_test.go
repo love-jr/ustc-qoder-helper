@@ -14,6 +14,7 @@ import (
 type schedulePortal struct {
 	steps             []string
 	usage, afterClaim string
+	initialHTML       string
 	openErr           error
 	deadline          time.Time
 	onClaim           func(string) (ClaimResult, error)
@@ -40,11 +41,16 @@ func (p *schedulePortal) ReadBoard(refresh bool) (*Board, error) {
 		p.steps = append(p.steps, "refresh")
 		if p.afterClaim != "" {
 			p.usage = p.afterClaim
+			p.initialHTML = ""
 		}
 	} else {
 		p.steps = append(p.steps, "read")
 	}
-	page := `<div class="px-used">` + p.usage + ` / 1,000<span>85%</span></div>` +
+	header := p.initialHTML
+	if header == "" {
+		header = `<div class="px-used">` + p.usage + ` / 1,000<span>85%</span></div>`
+	}
+	page := header +
 		boardCard("findcard", "invite", "已完成") +
 		boardCard("wifi", "monthly", "已完成") +
 		boardCard("unknown", "other", "已完成") +
@@ -52,6 +58,10 @@ func (p *schedulePortal) ReadBoard(refresh bool) (*Board, error) {
 		boardCard("card", "daily", "已完成") +
 		boardCard("checkin", "daily", "今天还没签到")
 	return parseBoard(page, time.Now())
+}
+
+func (p *schedulePortal) ClaimInitial() (ClaimResult, error) {
+	return p.Claim(initialKey)
 }
 
 func (p *schedulePortal) Claim(id string) (ClaimResult, error) {
@@ -141,6 +151,86 @@ func TestScheduleCategorySwitches(t *testing.T) {
 			h.tick()
 			p.expect(t) // Not due again yet.
 		})
+	}
+}
+
+func TestInitialGrantBeforeAnyAutoClaim(t *testing.T) {
+	s := defaults()
+	s.AutoDaily, s.AutoCheckin, s.AutoMonthly, s.AutoInvite = true, true, true, true
+	h, id, p := startScheduleTest(t, s)
+	p.initialHTML = strings.Replace(fullSeat, "3,000", "2,550", 1) + initialOffer
+	runDueCheck(h, id)
+	p.expect(t, "read")
+	p.initialHTML, p.afterClaim = fullSeat+initialOffer, "600"
+	v := serviceCall(t, h, command{action: "sync", id: id})
+	p.expect(t, "read", initialKey, "refresh")
+	if v.Snapshot.Initial != nil || *v.Snapshot.Quota.Met || !strings.Contains(v.Message, "首次额度成功") {
+		t.Fatal("sync lost the initial claim result or ignored the new quota")
+	}
+	p.usage = "850"
+	runDueCheck(h, id)
+	p.expect(t, "read", "checkin", "refresh")
+}
+
+func TestInitialGrantManualAndOptIn(t *testing.T) {
+	for _, paused := range []bool{true, false} {
+		s := defaults()
+		s.Enabled, s.AutoMonthly = !paused, paused
+		h, id, p := startScheduleTest(t, s)
+		p.initialHTML, p.afterClaim = fullSeat+initialOffer, "900"
+		v := serviceCall(t, h, command{action: "sync", id: id})
+		p.expect(t, "read")
+		if v.Snapshot.Initial == nil || !v.Snapshot.Initial.CanClaim {
+			t.Fatal("manual initial claim not available")
+		}
+		// A stale task button cannot silently submit either kind of claim.
+		task := findTask(v.Snapshot, "wifi")
+		serviceCall(t, h, command{action: "claim", id: id, claim: claim{task.ID, task.Period}})
+		p.expect(t, "read")
+		c := command{action: "claim-initial", id: id}
+		serviceCall(t, h, c)
+		p.expect(t, "read", initialKey, "refresh")
+		serviceCall(t, h, c)
+		p.expect(t, "read")
+	}
+	s := defaults()
+	s.AutoMonthly = true
+	h, id, p := startScheduleTest(t, s)
+	p.initialHTML, p.afterClaim = fullSeat+initialOffer, "900"
+	runDueCheck(h, id)
+	p.expect(t, "read", initialKey, "refresh", "wifi", "refresh")
+}
+
+func TestInitialGrantGuardSurvivesStaleBoardAndRestart(t *testing.T) {
+	for _, unknown := range []bool{false, true} {
+		s := defaults()
+		s.AutoInvite = true
+		h, id, p := startScheduleTest(t, s)
+		p.initialHTML = fullSeat + initialOffer
+		p.onClaim = func(key string) (ClaimResult, error) {
+			_, saved, err := openVault(h.db.dir)
+			if err != nil || len(saved) != 1 || saved[0].Guards[initialKey].State != "uncertain" || key != initialKey {
+				t.Fatal("initial grant must have its own durable guard before submission")
+			}
+			if unknown {
+				return ClaimResult{}, errors.New("timeout")
+			}
+			return ClaimResult{OK: true, Amount: 2000}, nil
+		}
+		serviceCall(t, h, command{action: "sync", id: id})
+		p.expect(t, "read", initialKey, "refresh")
+		h = scheduledService(t, h.db.dir, p)
+		runDueCheck(h, id)
+		p.expect(t, "read")
+		v := serviceCall(t, h, command{action: "claim-initial", id: id})
+		p.expect(t, "read")
+		if v.Snapshot.Initial.CanClaim || strings.Contains(v.Snapshot.Initial.Reason, "待核实") != unknown {
+			t.Fatal("stale form allowed a duplicate or lost the previous outcome")
+		}
+		// When the site drops the prerequisite it must not affect task claims.
+		p.initialHTML, p.onClaim = "", nil
+		runDueCheck(h, id)
+		p.expect(t, "read", "findcard", "refresh")
 	}
 }
 

@@ -368,10 +368,25 @@ var claimRejections = map[string]string{
 	"csrf":                 "官网页面已过期",
 }
 
-func (s *campusSession) Claim(id string) (ClaimResult, error) {
+func (s *campusSession) ClaimInitial() (ClaimResult, error) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(s.board))
 	if err != nil {
+		return ClaimResult{}, portalError("首次额度表单已变更，请刷新")
+	}
+	_, token := readInitial(doc)
+	if token == "" {
+		return ClaimResult{}, portalError("首次额度入口不可用，请刷新")
+	}
+	return s.submitClaim("", token)
+}
+
+func (s *campusSession) Claim(id string) (ClaimResult, error) {
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(s.board))
+	if err != nil || !boardID.MatchString(id) {
 		return ClaimResult{}, portalError("领取表单已变更，请刷新")
+	}
+	if initial, _ := readInitial(doc); initial != nil {
+		return ClaimResult{}, portalError("需先领取首次额度")
 	}
 	form := doc.Find("form[data-task]").FilterFunction(func(_ int, f *goquery.Selection) bool {
 		return f.AttrOr("data-task", "") == id
@@ -383,6 +398,10 @@ func (s *campusSession) Claim(id string) (ClaimResult, error) {
 	if token == "" {
 		return ClaimResult{}, portalError("领取入口不可用，请刷新")
 	}
+	return s.submitClaim(id, token)
+}
+
+func (s *campusSession) submitClaim(id, token string) (ClaimResult, error) {
 	payload := url.Values{"task_id": {id}, "csrf": {token}}
 	resp, err := s.request(claimURL, formType, payload.Encode())
 	if err != nil {

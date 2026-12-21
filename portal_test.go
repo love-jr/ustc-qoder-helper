@@ -354,6 +354,43 @@ func TestPortalStopsOnUnexpectedLogin(t *testing.T) {
 	}
 }
 
+func TestPortalInitialClaim(t *testing.T) {
+	posts := 0
+	s := mockPortal(t, Storage{}, func(req *http.Request) (*http.Response, error) {
+		if req.Method != "POST" || req.URL.String() != claimURL || req.ParseForm() != nil ||
+			!req.PostForm.Has("task_id") || req.PostForm.Get("task_id") != "" || req.PostForm.Get("csrf") != "initial-token" {
+			t.Fatal("expected just the separate initial grant form")
+		}
+		posts++
+		return campusReply(200, `{"ok":true,"amount":2000}`), nil
+	})
+	for _, page := range []string{
+		fullSeat + strings.Replace(initialOffer, "首笔", "其他", 1),
+		fullSeat + strings.Replace(initialOffer, `data-task=""`, "", 1),
+		fullSeat + strings.Replace(initialOffer, "initial-token", "", 1),
+		fullSeat + strings.Replace(initialOffer, "<button ", "<button disabled ", 1),
+		fullSeat + strings.Replace(initialOffer, "next go", "next", 1),
+		fullSeat + initialOffer + initialOffer,
+		strings.Replace(fullSeat, "3,000", "2,999.9", 1) + initialOffer,
+		initialOffer,
+	} {
+		s.board = page + campusCard
+		if _, err := s.ClaimInitial(); err == nil || posts != 0 {
+			t.Fatal("submitted an unavailable or ambiguous initial grant")
+		}
+	}
+	s.board = fullSeat + initialOffer + campusCard
+	for _, id := range []string{"", "wifi", initialKey} {
+		if _, err := s.Claim(id); err == nil || posts != 0 {
+			t.Fatal("ordinary task submission bypassed the initial lock")
+		}
+	}
+	result, err := s.ClaimInitial()
+	if err != nil || !result.OK || result.Amount != 2000 || posts != 1 {
+		t.Fatal("failed to submit the initial grant")
+	}
+}
+
 func TestPortalClaimChecks(t *testing.T) {
 	posted := 0
 	s := mockPortal(t, Storage{}, func(req *http.Request) (*http.Response, error) {

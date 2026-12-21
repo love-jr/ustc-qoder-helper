@@ -84,6 +84,13 @@ def smoke(browser):
         elif path == "/api/accounts/first/claim":
             assert body == {"task": "invite", "period": "mock"}
             account["snapshot"]["tasks"][-1].update(claimed=True, can_claim=False)
+        elif path == "/api/accounts/first/claim-initial":
+            assert body == {} and req.method == "POST"
+            assert account["snapshot"].pop("initial")["can_claim"]
+            account["snapshot"]["quota"].update(rate="60", total="5000", met=False, gap=1250)
+            for task in account["snapshot"]["tasks"]:
+                task.update(reason="还需使用 1,250 积分才能达到领取阈值")
+            account.update(message="手动领取 · 首次额度成功（+2000）")
         else:
             errors.append("unexpected API request")
             return route.abort()
@@ -194,6 +201,36 @@ def smoke(browser):
     assert changes == ["/api/accounts"] + [
         "/api/accounts/first" + suffix for suffix in ["/sms", "/verify", "/sync", "", "/claim", ""]
     ]
+
+    snapshot = account["snapshot"]
+    snapshot["initial"] = {"amount": 2000, "can_claim": False, "reason": "用满席位额度后，才能领取首次额度"}
+    snapshot["quota"].update(rate="85", used="2550", total="3000")
+    for task in snapshot["tasks"]:
+        task.update(can_claim=False, claimed=False, reason="需先领取首次额度")
+    page.reload()
+    grant = page.locator(".initial-grant")
+    expect(grant).to_contain_text("用满席位额度")
+    expect(page.locator(".meter .chip")).to_have_text("任务尚未解锁")
+    expect(page.locator(".stat .accent")).to_have_text("0")
+    expect(page.locator("main [data-do=claim], main [data-do=claim-initial]")).to_have_count(0)
+    no_overflow()
+    snapshot["initial"].update(can_claim=True, reason="")
+    snapshot["quota"].update(rate="100", used="3000")
+    page.reload()
+    expect(grant).to_contain_text("+2,000")
+    expect(page.locator(".task")).to_have_count(3)
+    page.set_viewport_size({"width": 360, "height": 800})
+    page.click("[data-do=filter][data-value=daily]")
+    expect(grant).to_be_visible()
+    no_overflow()
+    page.click("[data-do=claim-initial]")
+    expect(page.locator("dialog h2")).to_have_text("确认领取首次额度")
+    no_overflow()
+    submit.click()
+    expect(grant).to_have_count(0)
+    expect(page.locator(".meter .chip")).to_contain_text("还差 1,250 积分")
+    assert changes[-1] == "/api/accounts/first/claim-initial"
+    expect(page.locator("main [data-do=claim]")).to_have_count(0)
     assert not errors
     page.close()
 

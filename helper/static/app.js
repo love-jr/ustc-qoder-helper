@@ -163,6 +163,19 @@ function events(a) {
       .join("") || '<p class="blank">暂无记录</p>'
   }</section>`;
 }
+function initialGrant(a, available) {
+  const grant = a.snapshot.initial;
+  if (!grant) return "";
+  const auto = claimRules.some(({ key }) => activeRule(a, key));
+  const detail = grant.can_claim
+    ? "领取后才能解锁任务奖励。" + (auto ? "下次检查时会优先领取。" : "请手动领取。")
+    : grant.reason;
+  return `<section class="card initial-grant">
+    ${icon("gift")}<div><h3>首次额度 ${grant.amount ? `<span class="reward">+${number(grant.amount)}</span>` : ""}</h3>
+    <p>${h(detail)}</p></div>
+    ${grant.can_claim ? `<button class="sm primary" data-do="claim-initial" ${available ? "" : "disabled"}>领取首次额度</button>` : ""}
+  </section>`;
+}
 function board(a) {
   const s = a.snapshot;
   if (!s?.tasks)
@@ -173,12 +186,15 @@ function board(a) {
   const tasks = s.tasks.filter((t) => category === "all" || category === t.category);
   const available = a.state === "online" && !a.busy && !sending;
   const count = s.tasks.filter((t) => t.can_claim).length;
+  const meterStatus = s.initial
+    ? "任务尚未解锁"
+    : q.met ? "已达阈值" : q.gap ? "还差 " + number(q.gap) + " 积分" : q.met === false ? "未达阈值" : "精度不足";
   const result = `<div class="summary">
     <section class="meter"><div class="art"><span></span><span></span><span></span><span></span></div>
-      <div class="between"><h3>额度使用率</h3><span class="chip ${q.met ? "ok" : ""}">${q.met ? "已达阈值" : q.gap ? "还差 " + number(q.gap) + " 积分" : q.met === false ? "未达阈值" : "精度不足"}</span></div>
+      <div class="between"><h3>额度使用率</h3><span class="chip ${q.met && !s.initial ? "ok" : ""}">${meterStatus}</span></div>
       <div class="rate">${q.mode === "rounded" ? "≈ " : ""}${h(rate)}<span>%</span></div>
       <div class="track"><div class="progress"></div><div class="tick"></div></div>
-      <div class="between"><small>${q.used !== null && q.total !== null ? "已用 " + number(q.used) + " / " + number(q.total) : q.mode === "rounded" ? "官网显示值" : "未获取用量明细"}</small><small>领取阈值 ${threshold(a)}%</small></div>
+      <div class="between"><small>${q.used !== null && q.total !== null ? "已用 " + number(q.used) + " / " + number(q.total) : q.mode === "rounded" ? "官网显示值" : "未获取用量明细"}</small><small>任务阈值 ${threshold(a)}%</small></div>
     </section>
     <section class="card stat"><h3>任务概况</h3><div class="two"><div><small>已完成</small>
       <strong>${s.tasks.filter((t) => t.done).length}<small> / ${s.tasks.length}</small></strong></div>
@@ -187,7 +203,8 @@ function board(a) {
       ${a.enabled ? `<small class="mobile-summary">${icon("gift")}${mobileSummary(a)}</small>` : ""}
     </section>
     </div>
-    ${q.met === null ? `<div class="notice">${icon("info")}${h(q.reason)}</div>` : ""}
+    ${initialGrant(a, available)}
+    ${!s.initial && q.met === null ? `<div class="notice">${icon("info")}${h(q.reason)}</div>` : ""}
     <section class="card board">
       <div class="between board-head"><h2>积分任务</h2><div class="filters">${Object.entries(cats)
         .filter(([k]) => k === "all" || k === category || s.tasks.some((t) => t.category === k))
@@ -196,7 +213,7 @@ function board(a) {
             `<button class="${category === k ? "current" : ""}" data-do="filter" data-value="${k}">${v}</button>`,
         )
         .join("")}</div></div>
-      ${tasks.map((t) => taskRow(t, available, q)).join("") || '<p class="blank">当前分类暂无任务</p>'}
+      ${tasks.map((t) => taskRow(t, available, s)).join("") || '<p class="blank">当前分类暂无任务</p>'}
     </section>`;
   queueMicrotask(() => {
     const bar = $(".progress");
@@ -207,7 +224,7 @@ function board(a) {
   });
   return result;
 }
-function taskRow(t, available, q) {
+function taskRow(t, available, snapshot) {
   const ico =
     new Map([
       ["iwan", "wifi"],
@@ -226,7 +243,7 @@ function taskRow(t, available, q) {
         : t.done === false
           ? "待完成"
           : "待核验";
-  const hasReason = t.reason && t.reason !== q.reason && !t.claimed;
+  const hasReason = t.reason && t.reason !== snapshot.quota.reason && !t.claimed && (!snapshot.initial || t.guarded);
   const text = hasReason ? t.reason : t.description || t.status;
   return `<article class="task"><span class="taskicon ${t.category}">${icon(ico)}</span>
     <div><h3>${h(t.title)}<span class="chip">${cats[t.category]}</span></h3>
@@ -250,7 +267,7 @@ function options(a = {}) {
     <label class="check switch"><span>定时检查<small>开启后，「立即同步」也会按规则领取。关闭后只刷新状态，仍可手动领取。</small></span><input name="enabled" type="checkbox" ${checked(a.enabled ?? true)}></label>
     <section class="claim-options" aria-labelledby="claim-title">
       <div><h3 id="claim-title">自动领取</h3>
-      <small>按每日、每月、悬赏顺序领取。每日任务中签到优先，每次领取后复核额度。</small></div>
+      <small>开启任一类自动领取后，若官网要求，会先领取首次额度。任务按每日、每月、悬赏排序，每日任务中签到优先，每次领取后复核额度。</small></div>
       <label class="check switch"><span>自动领取每日任务</span><input name="auto_daily" type="checkbox" ${checked(a.auto_daily)}></label>
       <label class="check switch checkin"><span>同时允许签到领取<small>需开启每日任务，领取时会完成签到</small></span><input name="auto_checkin" type="checkbox" ${checked(a.auto_checkin)}></label>
       <label class="check switch"><span>自动领取每月任务</span><input name="auto_monthly" type="checkbox" ${checked(a.auto_monthly)}></label>
@@ -486,6 +503,18 @@ document.addEventListener("click", (e) => {
     case "otp":
       otp(a);
       break;
+    case "claim-initial": {
+      const grant = a.snapshot?.initial;
+      if (!grant?.can_claim) return;
+      modal(
+        "确认领取首次额度",
+        `<p>${h(a.username)} · 首次额度 <span class="reward">+${number(grant.amount)}</span></p>
+        <p>本次只领取首次额度。领取后会重新核对使用率，任务奖励仍需达到官网门槛才能领取。</p>`,
+        "确认领取",
+        () => act("claim-initial"),
+      );
+      break;
+    }
     case "claim": {
       const t = a.snapshot.tasks.find((x) => x.id === value);
       if (!t || !t.can_claim) return;

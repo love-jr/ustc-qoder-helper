@@ -102,7 +102,7 @@ func parseCommand(action, id string, data []byte) (command, bool) {
 		if !decode(data, &c.claim) || !boardID.MatchString(c.Task) || len(c.Period) == 0 || len(c.Period) > 64 {
 			return c, false
 		}
-	case "forget", "delete", "sms", "sync":
+	case "forget", "delete", "sms", "sync", "claim-initial":
 		if !decode(data, &struct{}{}) {
 			return c, false
 		}
@@ -158,7 +158,7 @@ func (h *helper) handler() http.Handler {
 	mux.HandleFunc("POST /api/accounts", h.mutate("add"))
 	mux.HandleFunc("PUT /api/accounts/{id}", h.mutate("settings"))
 	mux.HandleFunc("DELETE /api/accounts/{id}", h.mutate("delete"))
-	for _, action := range []string{"login", "forget", "sync", "verify", "sms", "claim"} {
+	for _, action := range []string{"login", "forget", "sync", "verify", "sms", "claim", "claim-initial"} {
 		mux.HandleFunc("POST /api/accounts/{id}/"+action, h.mutate(action))
 	}
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {

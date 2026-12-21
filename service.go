@@ -31,6 +31,7 @@ type session interface {
 	SendSMS() error
 	Verify(pin string, trust bool) error
 	ReadBoard(refresh bool) (*Board, error)
+	ClaimInitial() (ClaimResult, error)
 	Claim(id string) (ClaimResult, error)
 	Close()
 	Deadline() time.Time
@@ -74,13 +75,17 @@ func (a *Account) accept(snapshot *Board) {
 	a.CheckedAt = now.Unix()
 	a.Failures = 0
 	for id, g := range a.Guards {
-		if g.Period != periodFor(g.Category, now) {
+		// The initial grant is independent of daily and monthly task resets.
+		if id != initialKey && g.Period != periodFor(g.Category, now) {
 			delete(a.Guards, id)
 		}
 	}
 }
 func (a *Account) assessed() *Board {
 	return assess(a.Snapshot, a.Threshold, a.Guards, a.FollowSite, time.Now())
+}
+func (a *Account) hasAutoClaims() bool {
+	return a.Enabled && (a.AutoDaily || a.AutoMonthly || a.AutoInvite)
 }
 func (a *Account) allows(t Task) bool {
 	if !a.Enabled {
@@ -204,7 +209,7 @@ func (h *helper) acquire(c command) (*record, error) {
 	if r.busy {
 		return nil, portalError("该账号正在执行操作，请稍后重试")
 	}
-	if c.action == "claim" && r.account.State != "online" {
+	if (c.action == "claim" || c.action == "claim-initial") && r.account.State != "online" {
 		return nil, portalError("请先成功同步账号")
 	}
 	if (c.action == "sms" || c.action == "verify") && r.pending == nil {
@@ -358,12 +363,25 @@ func (h *helper) run(a *Account, c command, s session) (session, error) {
 		return nil, nil
 	}
 	switch c.action {
+	case "claim-initial":
+		_, err = h.issueInitial(a, s, false)
 	case "claim":
 		_, err = h.issue(a, s, c.claim, false)
 	case "auto", "sync":
+		if !a.hasAutoClaims() {
+			break
+		}
 		// Reuse the board just fetched. Both triggers share eligibility,
 		// account locking, claim guards, and the per-round attempt limit.
 		tried := make(map[string]bool)
+		if a.Snapshot.Initial != nil {
+			var more bool
+			more, err = h.issueInitial(a, s, true)
+			if err != nil || !more || a.Snapshot.Initial != nil {
+				break
+			}
+			tried[initialKey] = true
+		}
 		for {
 			t := a.nextTask(tried)
 			if t == nil {
@@ -376,7 +394,7 @@ func (h *helper) run(a *Account, c command, s session) (session, error) {
 				break
 			}
 		}
-		if c.action == "sync" && len(tried) == 0 && a.Enabled && (a.AutoDaily || a.AutoMonthly || a.AutoInvite) {
+		if c.action == "sync" && len(tried) == 0 {
 			a.Message = "已同步，当前没有符合自动领取条件的任务"
 		}
 	}
@@ -395,6 +413,19 @@ func findTask(b *Board, id string) *Task {
 	return nil
 }
 
+func (h *helper) issueInitial(a *Account, s session, auto bool) (bool, error) {
+	initial := a.assessed().Initial
+	if initial == nil {
+		a.Message = "官网当前无需领取首次额度"
+		return false, nil
+	}
+	if !initial.CanClaim {
+		a.Message = initial.Reason
+		return false, nil
+	}
+	return h.submit(a, s, initialKey, "首次额度", Guard{Period: "once", Category: "initial"}, auto)
+}
+
 func (h *helper) issue(a *Account, s session, c claim, auto bool) (bool, error) {
 	t := findTask(a.assessed(), c.Task)
 	if t == nil || t.Period != c.Period || !t.CanClaim || (auto && !a.allows(*t)) {
@@ -406,20 +437,30 @@ func (h *helper) issue(a *Account, s session, c claim, auto bool) (bool, error) 
 		a.log("warn", a.Message)
 		return false, nil
 	}
-	action := "手动领取 · " + t.Title
+	return h.submit(a, s, t.ID, t.Title, Guard{Period: t.Period, Category: t.Category}, auto)
+}
+
+func (h *helper) submit(a *Account, s session, id, title string, g Guard, auto bool) (bool, error) {
+	action := "手动领取 · " + title
 	if auto {
-		action = "自动领取 · " + t.Title
+		action = "自动领取 · " + title
 	}
-	g := Guard{t.Period, t.Category, "uncertain"}
-	a.Guards[t.ID] = g
+	g.State = "uncertain"
+	a.Guards[id] = g
 	a.log("info", action+"，正在核对结果")
 	if err := h.db.save(a); err != nil {
 		return false, err
 	}
-	result, postErr := s.Claim(t.ID)
+	var result ClaimResult
+	var postErr error
+	if id == initialKey {
+		result, postErr = s.ClaimInitial()
+	} else {
+		result, postErr = s.Claim(id)
+	}
 	if postErr == nil && result.OK {
 		g.State = "confirmed"
-		a.Guards[t.ID] = g
+		a.Guards[id] = g
 		if err := h.db.save(a); err != nil {
 			return false, err
 		}
@@ -428,23 +469,23 @@ func (h *helper) issue(a *Account, s session, c claim, auto bool) (bool, error) 
 	var fresh *Task
 	if readErr == nil {
 		a.accept(updated)
-		fresh = findTask(updated, t.ID)
+		fresh = findTask(updated, id)
 	} else {
 		a.State = "error"
 		a.Failures++
 	}
 	if postErr == nil && !result.OK && result.Reason != "" {
-		delete(a.Guards, t.ID)
+		delete(a.Guards, id)
 		a.Message = action + "未发放，" + result.Reason
 		a.log("warn", a.Message)
 		return false, nil
 	}
-	if postErr == nil && result.OK || fresh != nil && fresh.Claimed && fresh.Period == t.Period {
+	if postErr == nil && result.OK || fresh != nil && fresh.Claimed && fresh.Period == g.Period {
 		g.State = "confirmed"
-		a.Guards[t.ID] = g
+		a.Guards[id] = g
 		// Some bounty tasks pay in instalments. A new check may redeem the next one.
-		if t.Category == "invite" && fresh != nil && !fresh.Claimed {
-			delete(a.Guards, t.ID)
+		if g.Category == "invite" && fresh != nil && !fresh.Claimed {
+			delete(a.Guards, id)
 		}
 		a.Message = action + "成功"
 		if result.Amount > 0 {
@@ -456,7 +497,7 @@ func (h *helper) issue(a *Account, s session, c claim, auto bool) (bool, error) 
 		a.log("ok", a.Message)
 		return readErr == nil, nil
 	}
-	a.Message = action + "结果待核实，本周期已停止重复提交，请在官网确认"
+	a.Message = action + "结果待核实，已停止重复提交，请在官网确认"
 	a.log("warn", a.Message)
 	return false, nil
 }
