@@ -23,6 +23,7 @@ const (
 	callbackURL   = boardURL + "auth/callback"
 	oidcURL       = casOrigin + "/oidc/callback"
 	claimURL      = boardURL + "api/claim"
+	themeCookie   = "qseat_theme"
 	formType      = "application/x-www-form-urlencoded"
 	maxPortalBody = 4 << 20
 )
@@ -71,6 +72,10 @@ func (j *campusJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	host := u.Hostname()
 	now := time.Now()
 	for _, c := range cookies {
+		// Theme selection belongs to each board request, not the login state.
+		if c.Name == themeCookie {
+			continue
+		}
 		domain := strings.TrimPrefix(c.Domain, ".")
 		if strings.EqualFold(domain, "ustc.edu.cn") {
 			// Honor campus-wide SSO cookies only during this login flow.
@@ -164,6 +169,11 @@ func (s *campusSession) request(address, contentType, payload string) (campusRes
 	}
 	req.Header.Set("User-Agent", "USTC-Qoder-Helper (Go HTTP client)")
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	// Request the classic board on every read, including redirects and
+	// post-claim refreshes. No theme form submission or account change.
+	if method == http.MethodGet && campusRoute(req.URL) == boardURL {
+		req.AddCookie(&http.Cookie{Name: themeCookie, Value: "plain"})
+	}
 	if method == http.MethodPost {
 		origin, referrer := casOrigin, s.referrer
 		if address == claimURL {

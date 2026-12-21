@@ -137,6 +137,12 @@ func claimToken(form *goquery.Selection) string {
 	return form.Find("input[name=csrf]").First().AttrOr("value", "")
 }
 
+// Some themes add decorative HP/MP/XP badges to the personal quota labels.
+// Keep exact label matching so that shared-pool figures cannot stand in for them.
+func quotaLabel(stat *goquery.Selection) string {
+	return boardText(stat.Find(".k").First().Contents().Not(".wow-bar-badge, svg, [aria-hidden=true]"))
+}
+
 // The portal uses an explicitly empty data-task on a dedicated form above
 // the task list. Neither the quota size nor a generic empty form implies it.
 func readInitial(doc *goquery.Document) (*InitialGrant, string) {
@@ -154,7 +160,7 @@ func readInitial(doc *goquery.Document) (*InitialGrant, string) {
 	// Only apply the full-seat rule when the site advertises this step.
 	// Use exact balances, not the rounded percentage or the task threshold.
 	seat := doc.Find(".stat").FilterFunction(func(_ int, stat *goquery.Selection) bool {
-		return boardText(stat.Find(".k").First()) == "席位额度"
+		return quotaLabel(stat) == "席位额度"
 	})
 	used, total := readQuotaPair(boardText(seat.Find(".v").First()))
 	if used == nil {
@@ -263,9 +269,9 @@ func parseQuota(doc *goquery.Document) Quota {
 	current := boardText(doc.Find(".px-used").First())
 	used, total := readQuotaPair(current)
 	marker := doc.Find(".px-meter b").First()
-	var siteText, seat, shared string
+	var siteText, seat, shared, granted string
 	for _, stat := range doc.Find(".stat").EachIter() {
-		switch boardText(stat.Find(".k").First()) {
+		switch quotaLabel(stat) {
 		case "总额度已用":
 			if current == "" {
 				current = boardText(stat.Find(".v").First())
@@ -277,6 +283,7 @@ func parseQuota(doc *goquery.Document) Quota {
 		case "席位额度":
 			seat = boardText(stat.Find(".v").First())
 		case "已领共享额度":
+			granted = boardText(stat.Find(".v").First())
 			shared = boardText(stat.Find(".s").First())
 		}
 	}
@@ -286,6 +293,9 @@ func parseQuota(doc *goquery.Document) Quota {
 		ru, rt := readQuotaPair(shared)
 		if su != nil && ru != nil {
 			used, total = su.Add(su, ru), st.Add(st, rt)
+		} else if su != nil && granted == "0" {
+			// Before the first grant the portal omits the shared usage pair.
+			used, total = su, st
 		}
 	}
 	match := markerLeft.FindStringSubmatch(marker.AttrOr("style", ""))

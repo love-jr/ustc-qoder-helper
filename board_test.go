@@ -151,6 +151,42 @@ func TestSeatAndSharedQuotaFallback(t *testing.T) {
 	}
 }
 
+func TestQuotaWithThemeBadges(t *testing.T) {
+	// Some daily themes omit .px-used and decorate every personal stat.
+	page := `<section class="card me"><div class="stats">
+	<div class="stat wow-stat-hp"><div class="k"><span class="wow-bar-badge">HP</span>席位额度</div><div class="v">3,000<small>/ 3,000</small></div></div>
+	<div class="stat wow-stat-mp"><div class="k">已领共享额度<span class="wow-bar-badge">MP</span></div><div class="v">7,000</div><div class="s">已用 5,490 / 7,000 · 上限 100,000</div></div>
+	<div class="stat wow-stat-xp"><div class="k"><span class="wow-bar-badge">XP</span>总额度已用</div><div class="v">85%</div><div class="bar"><span class="mark" style="left:85%"></span></div><div class="s">领取门槛 85%</div></div>
+	</div></section><div id="px-pool">已用 99,999 / 100,000</div>`
+	for _, tc := range []struct {
+		shared, rate, gap string
+		met               bool
+	}{{"5,490", "84.9", "10", false}, {"5,500", "85", "0", true}} {
+		b := assess(boardFixture(t, strings.Replace(page, "5,490", tc.shared, 1), ""), 80, nil, true, boardTime)
+		q := b.Quota
+		if q.Mode != "exact" || *q.Total != "10000" || *q.Rate != tc.rate || q.Gap.String() != tc.gap ||
+			q.Threshold != 85 || q.Met == nil || *q.Met != tc.met || b.Tasks[0].CanClaim != tc.met {
+			t.Fatalf("incorrect themed quota for %s: %+v", tc.shared, q)
+		}
+	}
+}
+
+func TestClassicSeatWithoutSharedGrant(t *testing.T) {
+	stats := `<div class="stat"><div class="k">席位额度</div><div class="v">3,000<small>/ 3,000</small></div></div>
+	<div class="stat"><div class="k">已领共享额度</div><div class="v">0</div><div class="s">本周期还没领过 · 上限 100,000</div></div>`
+	for _, badge := range []string{"", `<span class="wow-bar-badge">HP</span>`} {
+		html := strings.Replace(stats, "席位额度", badge+"席位额度", 1)
+		b := assess(boardFixture(t, initialOffer+html, ""), 85, nil, true, boardTime)
+		if b.Quota.Mode != "exact" || *b.Quota.Total != "3000" || !b.Initial.CanClaim || b.Tasks[0].CanClaim {
+			t.Fatal("an explicit zero shared balance should preserve the initial seat quota and lock")
+		}
+	}
+	incomplete := strings.Replace(stats, ">0<", ">—<", 1)
+	if b := assess(boardFixture(t, incomplete, ""), 85, nil, true, boardTime); b.Quota.Met != nil || b.Tasks[0].CanClaim {
+		t.Fatal("an unknown shared balance is not zero")
+	}
+}
+
 func TestTaskCategoriesStatusesAndEligibility(t *testing.T) {
 	cards := strings.Replace(boardCard("card", "daily", "今日已完成"), "<button ", "<button disabled ", 1) +
 		boardCard("checkin", "daily", "今天还没签到") +

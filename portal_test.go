@@ -58,6 +58,9 @@ func (f *fakeCampus) respond(req *http.Request) (*http.Response, error) {
 	t := f.t
 	t.Helper()
 	address := req.URL.Scheme + "://" + req.URL.Host + req.URL.Path
+	if address != boardURL && len(req.CookiesNamed("qseat_theme")) != 0 {
+		t.Fatal("the board theme must stay off authentication and claim requests")
+	}
 	if req.Method == "GET" {
 		switch address {
 		case boardURL:
@@ -210,7 +213,7 @@ func TestPortalCookieCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := mockPortal(t, storage, func(req *http.Request) (*http.Response, error) {
-		if req.Header.Get("Cookie") != "qseat_sid=simulated" {
+		if c, err := req.Cookie("qseat_sid"); err != nil || c.Value != "simulated" || len(req.Cookies()) != 2 {
 			t.Fatal("unexpected cookie state")
 		}
 		resp := campusReply(200, campusCard)
@@ -222,6 +225,34 @@ func TestPortalCookieCompatibility(t *testing.T) {
 	}
 	if len(s.Persist().Cookies) != 0 {
 		t.Fatal("failed to honor session deletion")
+	}
+}
+
+func TestPortalAlwaysRequestsClassicBoard(t *testing.T) {
+	for _, theme := range []string{"", "auto", "guild", "pixel"} {
+		state := Storage{}
+		if theme != "" {
+			state.Cookies = []StoredCookie{{Name: "qseat_theme", Value: theme, Domain: "tokenworks.ustc.edu.cn", Path: "/qoder", Expires: -1}}
+		}
+		calls := 0
+		s := mockPortal(t, state, func(req *http.Request) (*http.Response, error) {
+			if req.Method != http.MethodGet || campusRoute(req.URL) != boardURL {
+				t.Fatal("selecting classic must not require an extra request")
+			}
+			if got := req.CookiesNamed("qseat_theme"); len(got) != 1 || got[0].Value != "plain" {
+				t.Fatalf("expected exactly one classic theme cookie for %q", theme)
+			}
+			calls++
+			r := campusReply(200, campusCard)
+			r.Header.Add("Set-Cookie", "qseat_theme=guild; Path=/qoder; Secure")
+			return r, nil
+		})
+		if err := s.Open("DEMO01", ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ReadBoard(true); err != nil || calls != 2 || len(s.Persist().Cookies) != 0 {
+			t.Fatal("refresh should pin classic without changing saved session state")
+		}
 	}
 }
 
