@@ -164,6 +164,10 @@ func (s *campusSession) request(address, contentType, payload string) (campusRes
 	}
 	req.Header.Set("User-Agent", "USTC-Qoder-Helper (Go HTTP client)")
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	if method == http.MethodGet && address == boardURL {
+		// The site rotates daily board themes with different markup; pin the classic board.
+		req.AddCookie(&http.Cookie{Name: "qseat_theme", Value: "plain"})
+	}
 	if method == http.MethodPost {
 		origin, referrer := casOrigin, s.referrer
 		if address == claimURL {

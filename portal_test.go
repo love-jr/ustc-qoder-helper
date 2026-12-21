@@ -64,6 +64,9 @@ func (f *fakeCampus) respond(req *http.Request) (*http.Response, error) {
 			if c, err := req.Cookie("qseat_sid"); err != nil || c.Value != "simulated" {
 				return campusReply(200, `<a href="/qoder/auth/login">登录</a>`), nil
 			}
+			if c, err := req.Cookie("qseat_theme"); err != nil || c.Value != "plain" {
+				t.Fatal("board read did not request the classic theme")
+			}
 			html := `<div class="px-used">900 / 1000</div>` + campusCard
 			if f.claimed {
 				html = strings.Replace(html, "已完成", "本周期已领取", 1)
@@ -210,8 +213,11 @@ func TestPortalCookieCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := mockPortal(t, storage, func(req *http.Request) (*http.Response, error) {
-		if req.Header.Get("Cookie") != "qseat_sid=simulated" {
+		if c, err := req.Cookie("qseat_sid"); err != nil || c.Value != "simulated" {
 			t.Fatal("unexpected cookie state")
+		}
+		if c, err := req.Cookie("qseat_theme"); err != nil || c.Value != "plain" {
+			t.Fatal("board read did not request the classic theme")
 		}
 		resp := campusReply(200, campusCard)
 		resp.Header.Set("Set-Cookie", "qseat_sid=deleted; Max-Age=0; Path=/qoder/; Secure")
