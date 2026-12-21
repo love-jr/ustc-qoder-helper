@@ -90,9 +90,17 @@ func (a *Account) nextTask(attempted map[string]bool) *Task {
 	if b == nil {
 		return nil
 	}
+	eligible := func(t Task) bool {
+		return t.CanClaim && !attempted[t.ID] && a.allows(t)
+	}
+	// A single reward can bring usage below the threshold. Give an eligible
+	// daily check-in the first slot even when the site lists it last.
+	if t := findTask(b, "checkin"); t != nil && t.Category == "daily" && eligible(*t) {
+		return t
+	}
 	for _, category := range []string{"daily", "monthly", "invite"} {
 		for i, t := range b.Tasks {
-			if t.Category == category && t.CanClaim && !attempted[t.ID] && a.allows(t) {
+			if t.Category == category && eligible(t) {
 				return &b.Tasks[i]
 			}
 		}

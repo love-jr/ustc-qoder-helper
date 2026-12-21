@@ -250,7 +250,7 @@ function options(a = {}) {
     <label class="check switch"><span>定时检查<small>关闭后暂停所有自动领取，仍可手动同步和领取</small></span><input name="enabled" type="checkbox" ${checked(a.enabled ?? true)}></label>
     <section class="claim-options" aria-labelledby="claim-title">
       <div><h3 id="claim-title">自动领取</h3>
-      <small>按每日、每月、悬赏顺序领取，每次领取后复核额度。</small></div>
+      <small>按每日、每月、悬赏顺序领取。每日任务中签到优先，每次领取后复核额度。</small></div>
       <label class="check switch"><span>自动领取每日任务</span><input name="auto_daily" type="checkbox" ${checked(a.auto_daily)}></label>
       <label class="check switch checkin"><span>同时允许签到领取<small>需开启每日任务，领取时会完成签到</small></span><input name="auto_checkin" type="checkbox" ${checked(a.auto_checkin)}></label>
       <label class="check switch"><span>自动领取每月任务</span><input name="auto_monthly" type="checkbox" ${checked(a.auto_monthly)}></label>

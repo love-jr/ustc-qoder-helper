@@ -125,7 +125,7 @@ func TestScheduleCategorySwitches(t *testing.T) {
 		{"monthly", false, false, true, false, []string{"read", "wifi", "refresh"}},
 		{"invite", false, false, false, true, []string{"read", "findcard", "refresh"}},
 		{"monthly and invite", false, false, true, true, []string{"read", "wifi", "refresh", "findcard", "refresh"}},
-		{"all", true, true, true, true, []string{"read", "card", "refresh", "checkin", "refresh", "wifi", "refresh", "findcard", "refresh"}},
+		{"all", true, true, true, true, []string{"read", "checkin", "refresh", "card", "refresh", "wifi", "refresh", "findcard", "refresh"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, id, p := startScheduleTest(t, defaults())
@@ -162,9 +162,38 @@ func TestScheduleRechecksUsageAfterEachClaim(t *testing.T) {
 	h, id, p := startScheduleTest(t, s)
 	p.afterClaim = "849"
 	runDueCheck(h, id)
-	p.expect(t, "read", "card", "refresh")
+	p.expect(t, "read", "checkin", "refresh")
 	if met := h.records[id].account.assessed().Quota.Met; met == nil || *met {
 		t.Fatal("must apply the fresh quota before choosing another task")
+	}
+	// Once the threshold is met again, an already claimed check-in must not
+	// block the remaining daily task, even if the site shows a stale button.
+	p.usage = "900"
+	runDueCheck(h, id)
+	p.expect(t, "read", "card", "refresh")
+}
+
+func TestCheckinUnavailableFallsBackToDaily(t *testing.T) {
+	settings := defaults()
+	settings.AutoDaily, settings.AutoCheckin = true, true
+	a := newAccount("DEMO01", settings)
+	p := &schedulePortal{usage: "900"}
+	b, err := p.ReadBoard(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.accept(b)
+	checkin := findTask(b, "checkin")
+	if checkin == nil {
+		t.Fatal("expected check-in on test board")
+	}
+	checkin.Enabled = false
+	if got := a.nextTask(nil); got == nil || got.ID != "card" {
+		t.Fatal("a disabled check-in must not block an eligible daily task")
+	}
+	checkin.Enabled = true
+	if got := a.nextTask(map[string]bool{"checkin": true}); got == nil || got.ID != "card" {
+		t.Fatal("never retry check-in in the same round")
 	}
 }
 

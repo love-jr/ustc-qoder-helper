@@ -124,7 +124,15 @@ jobs:
           for arch in amd64 arm64; do
             docker load -i "release/ustc-qoder-helper-linux-$arch.tar.gz"
             docker tag "$image:$version" "$image:$version-$arch"
-            docker push "$image:$version-$arch"
+            # A linked package can still lack write access for GITHUB_TOKEN.
+            # In that case publish the exact tested archives for the owner to push.
+            if ! (set -o pipefail; docker push "$image:$version-$arch" 2>&1 | tee push.log); then
+              if grep -Eiq 'denied|403 forbidden|insufficient_scope' push.log; then
+                echo "::warning::GHCR denied write access. The package owner must push both Release archives and the manifest list."
+                exit 0
+              fi
+              exit 1
+            fi
             docker image rm "$image:$version" "$image:latest"
           done
           docker buildx imagetools create -t "$image:$version" -t "$image:latest" \
