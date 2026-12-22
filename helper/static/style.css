@@ -612,6 +612,7 @@ aside .accounts {
 .stat .mobile-summary {
   display: none;
 }
+.wallet-info,
 .initial-grant {
   display: grid;
   grid-template-columns: auto 1fr auto;
@@ -622,6 +623,7 @@ aside .accounts {
   border-color: #c5e5dc;
   background: #f4fcf8;
 }
+.wallet-info > svg,
 .initial-grant > svg {
   color: var(--green);
   width: 24px;
@@ -630,9 +632,16 @@ aside .accounts {
 .initial-grant .reward {
   margin-left: 6px;
 }
+.wallet-info p,
 .initial-grant p {
   margin-top: 3px;
   font-size: 13px;
+}
+.wallet-info a {
+  font-size: 13px;
+}
+.wallet-info .warning {
+  color: var(--orange);
 }
 .board {
   padding: 0 24px 8px;
@@ -1020,10 +1029,15 @@ dialog .divider {
     border-top: 0;
     border-left: 1px solid var(--line);
   }
+  .wallet-info,
   .initial-grant {
     grid-template-columns: auto 1fr;
     margin-bottom: 14px;
     padding: 16px;
+  }
+  .wallet-info a {
+    grid-column: 2;
+    justify-self: start;
   }
   .initial-grant button {
     grid-column: 1 / -1;

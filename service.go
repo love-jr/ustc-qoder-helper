@@ -21,9 +21,10 @@ func (e userError) Error() string  { return string(e) }
 func portalError(msg string) error { return userError(msg) }
 
 type ClaimResult struct {
-	OK     bool
-	Amount int64
-	Reason string
+	OK      bool
+	Amount  int64
+	Outcome string // A queued reward or a successful check-in without a reward.
+	Reason  string // An explicit refusal, safe to display.
 }
 type session interface {
 	Open(username, password string) error
@@ -31,6 +32,7 @@ type session interface {
 	SendSMS() error
 	Verify(pin string, trust bool) error
 	ReadBoard(refresh bool) (*Board, error)
+	EnableRenewal() (*Board, error)
 	ClaimInitial() (ClaimResult, error)
 	Claim(id string) (ClaimResult, error)
 	Close()
@@ -344,6 +346,17 @@ func (h *helper) run(a *Account, c command, s session) (session, error) {
 		a.Storage = s.Persist()
 		var b *Board
 		b, err = s.ReadBoard(false)
+		// Renewal is an account preference, independent of task automation.
+		// Only attempt it once per sync, never on each post-claim refresh.
+		if err == nil && b.Wallet != nil && b.Wallet.AutoRenew != nil && !*b.Wallet.AutoRenew {
+			b, err = s.EnableRenewal()
+			a.Storage = s.Persist()
+			if err == nil && b.Wallet != nil && b.Wallet.AutoRenew != nil && *b.Wallet.AutoRenew {
+				a.log("ok", "已开启官网自动续领")
+			} else {
+				a.log("warn", "未能确认官网自动续领已开启，下次同步时再检查")
+			}
+		}
 		if err == nil {
 			a.accept(b)
 		}
@@ -488,8 +501,19 @@ func (h *helper) submit(a *Account, s session, id, title string, g Guard, auto b
 			delete(a.Guards, id)
 		}
 		a.Message = action + "成功"
-		if result.Amount > 0 {
-			a.Message += fmt.Sprintf("（+%d）", result.Amount)
+		switch result.Outcome {
+		case "saved":
+			if result.Amount > 0 {
+				a.Message += fmt.Sprintf("，%d 积分待发放", result.Amount)
+			} else {
+				a.Message += "，积分待发放"
+			}
+		case "sold_out":
+			a.Message += "，今日名额已用完，未获积分"
+		default:
+			if result.Amount > 0 {
+				a.Message += fmt.Sprintf("（+%d）", result.Amount)
+			}
 		}
 		if readErr != nil {
 			a.Message += "，更新额度失败，请稍后同步"

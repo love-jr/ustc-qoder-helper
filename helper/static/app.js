@@ -40,6 +40,7 @@ function mobileSummary(a) {
   return active.length ? "自动领取 · " + active.join("、") : "已关闭自动领取";
 }
 const threshold = (a) => a.snapshot?.quota?.threshold ?? a.threshold;
+const renewalStatus = (w) => w.auto_renew === true ? "已开启" : w.auto_renew === false ? "未开启" : "待确认";
 const number = (x) => Number(x).toLocaleString("zh-CN", { maximumFractionDigits: 4 });
 const dialog = $("#modal");
 const link = "https://tokenworks.ustc.edu.cn/qoder/";
@@ -123,7 +124,8 @@ function render() {
     (!a
       ? ""
       : `<div class="card rules"><h3>领取设置</h3>
-      <div class="between rule">使用率阈值 <b>${a.follow_site ? "跟随官网 · " : ""}${threshold(a)}%</b></div>
+      ${a.snapshot?.wallet ? `<div class="between rule">任务积分 <b>完成即可领取</b></div>`
+        : `<div class="between rule">使用率阈值 <b>${a.follow_site ? "跟随官网 · " : ""}${threshold(a)}%</b></div>`}
       <div class="between rule">自动检查 <b>${a.enabled ? "每 " + a.interval + " 分钟" : "已暂停"}</b></div>
       ${ruleSummary(a)}
       <button class="outline wide sm" data-do="settings">${icon("settings")}账号设置</button>
@@ -176,25 +178,36 @@ function initialGrant(a, available) {
     ${grant.can_claim ? `<button class="sm primary" data-do="claim-initial" ${available ? "" : "disabled"}>领取首次额度</button>` : ""}
   </section>`;
 }
+function walletInfo(w) {
+  const next = w.next_amount ? `下一笔 ${h(w.next_amount)} 积分${w.next_expiry ? " · " + h(w.next_expiry) : ""}` : "";
+  return `<section class="card wallet-info">
+    ${icon("gift")}<div>
+    <h3>${next || "完成任务即可领取，积分由官网按顺序发放"}</h3>
+    <p>${w.conditions ? "续领条件　" + h(w.conditions) : "发放条件和到账时间以官网为准。"}</p>
+    ${w.auto_renew !== true ? '<p class="warning">尚未确认自动续领已开启，助手将在下次同步时重新检查。</p>' : ""}
+    </div><a href="${link}" target="_blank" rel="noreferrer">额度明细 ${icon("ext")}</a>
+  </section>`;
+}
 function board(a) {
   const s = a.snapshot;
   if (!s?.tasks)
     return `<div class="card blank"><span class="bigicon">${icon("lock")}</span><h2>等待首次同步</h2>
     <p>登录并完成验证后，会显示这个账号的额度和任务。</p></div>`;
-  const q = s.quota,
+  const q = s.quota, w = s.wallet,
     rate = q.rate === null ? "—" : q.rate;
   const tasks = s.tasks.filter((t) => category === "all" || category === t.category);
   const available = a.state === "online" && !a.busy && !sending;
   const count = s.tasks.filter((t) => t.can_claim).length;
-  const meterStatus = s.initial
+  const meterStatus = w ? "自动续领" + renewalStatus(w) : s.initial
     ? "任务尚未解锁"
     : q.met ? "已达阈值" : q.gap ? "还差 " + number(q.gap) + " 积分" : q.met === false ? "未达阈值" : "精度不足";
   const result = `<div class="summary">
     <section class="meter"><div class="art"><span></span><span></span><span></span><span></span></div>
-      <div class="between"><h3>额度使用率</h3><span class="chip ${q.met && !s.initial ? "ok" : ""}">${meterStatus}</span></div>
+      <div class="between"><h3>额度使用率</h3><span class="chip ${(w ? w.auto_renew : q.met && !s.initial) ? "ok" : ""}">${meterStatus}</span></div>
       <div class="rate">${q.mode === "rounded" ? "≈ " : ""}${h(rate)}<span>%</span></div>
       <div class="track"><div class="progress"></div><div class="tick"></div></div>
-      <div class="between"><small>${q.used !== null && q.total !== null ? "已用 " + number(q.used) + " / " + number(q.total) : q.mode === "rounded" ? "官网显示值" : "未获取用量明细"}</small><small>任务阈值 ${threshold(a)}%</small></div>
+      ${w ? `<div class="between"><small>当前可用 ${h(w.available || "—")}</small><small>待发放 ${h(w.pending || "—")}</small></div>`
+        : `<div class="between"><small>${q.used !== null && q.total !== null ? "已用 " + number(q.used) + " / " + number(q.total) : q.mode === "rounded" ? "官网显示值" : "未获取用量明细"}</small><small>任务阈值 ${threshold(a)}%</small></div>`}
     </section>
     <section class="card stat"><h3>任务概况</h3><div class="two"><div><small>已完成</small>
       <strong>${s.tasks.filter((t) => t.done).length}<small> / ${s.tasks.length}</small></strong></div>
@@ -204,7 +217,7 @@ function board(a) {
     </section>
     </div>
     ${initialGrant(a, available)}
-    ${!s.initial && q.met === null ? `<div class="notice">${icon("info")}${h(q.reason)}</div>` : ""}
+    ${w ? walletInfo(w) : !s.initial && q.met === null ? `<div class="notice">${icon("info")}${h(q.reason)}</div>` : ""}
     <section class="card board">
       <div class="between board-head"><h2>积分任务</h2><div class="filters">${Object.entries(cats)
         .filter(([k]) => k === "all" || k === category || s.tasks.some((t) => t.category === k))
@@ -219,7 +232,8 @@ function board(a) {
     const bar = $(".progress");
     if (bar) {
       bar.style.width = Math.min(100, Math.max(0, Number(q.rate) || 0)) + "%";
-      $(".tick").style.left = threshold(a) + "%";
+      $(".tick").hidden = !!w && q.site_threshold == null;
+      $(".tick").style.left = (w ? q.site_threshold : threshold(a)) + "%";
     }
   });
   return result;
@@ -234,8 +248,9 @@ function taskRow(t, available, snapshot) {
       ["tokenworks", "bolt"],
       ["ustcapp", "user"],
     ]).get(t.id) || "gift";
+  const checkin = snapshot.wallet && t.id === "checkin";
   const status = t.claimed
-    ? "已领取"
+    ? checkin ? "已签到" : "已领取"
     : t.guarded
       ? "待核实"
       : t.done === true
@@ -244,30 +259,32 @@ function taskRow(t, available, snapshot) {
           ? "待完成"
           : "待核验";
   const hasReason = t.reason && t.reason !== snapshot.quota.reason && !t.claimed && (!snapshot.initial || t.guarded);
-  const text = hasReason ? t.reason : t.description || t.status;
+  const text = hasReason ? t.reason : checkin && t.claimed ? "今日已签到" : t.description || t.status;
   return `<article class="task"><span class="taskicon ${t.category}">${icon(ico)}</span>
     <div><h3>${h(t.title)}<span class="chip">${cats[t.category]}</span></h3>
       <p class="${t.done && hasReason ? "reason" : ""}">${h(text)}</p></div>
     <span class="reward">${h(t.amount)}</span>
     ${
       t.can_claim
-        ? `<button class="sm primary" data-do="claim" data-value="${h(t.id)}" ${!available ? "disabled" : ""}>${t.id === "checkin" ? "签到领取" : icon("gift") + "领取"}</button>`
+        ? `<button class="sm primary" data-do="claim" data-value="${h(t.id)}" ${!available ? "disabled" : ""}>${checkin ? "今日签到" : t.id === "checkin" ? "签到领取" : icon("gift") + "领取"}</button>`
         : `<span class="chip ${t.guarded ? "warn" : t.done ? "ok" : ""}">${t.claimed ? icon("check") : ""}${status}</span>`
     }</article>`;
 }
 
 const checked = (flag) => (flag ? "checked" : "");
 function options(a = {}) {
+  const wallet = !a.snapshot || a.snapshot.wallet;
   return `<label>账号备注<input name="label" maxlength="32" value="${h(a.label)}" placeholder="选填，例如实验室"></label>
+    ${wallet ? `<p>同步时会开启官网自动续领。签到和已完成任务可直接领取，积分按官网规则排队发放。</p>` : `
     <label class="check switch"><span>跟随官网阈值<small>读取失败时用自定值，始终遵守官网门槛</small></span><input name="follow_site" type="checkbox" ${checked(a.follow_site ?? true)}></label>
     <div class="two">
-      <label>自定阈值（%）<input name="threshold" type="number" min="0" max="100" step="0.01" required value="${a.threshold ?? 85}"></label>
+      <label>自定阈值（%）<input name="threshold" type="number" min="0" max="100" step="0.01" required value="${a.threshold ?? 85}"></label>`}
       <label>间隔（分钟）<input name="interval" type="number" min="1" max="1440" step="1" required value="${a.interval ?? 15}"></label>
-    </div>
-    <label class="check switch"><span>定时检查<small>开启后，「立即同步」也会按规则领取。关闭后只刷新状态，仍可手动领取。</small></span><input name="enabled" type="checkbox" ${checked(a.enabled ?? true)}></label>
+    ${wallet ? "" : "</div>"}
+    <label class="check switch"><span>定时检查<small>开启后，「立即同步」也会按规则领取。关闭后不自动签到或领取任务。</small></span><input name="enabled" type="checkbox" ${checked(a.enabled ?? true)}></label>
     <section class="claim-options" aria-labelledby="claim-title">
       <div><h3 id="claim-title">自动领取</h3>
-      <small>开启任一类自动领取后，若官网要求，会先领取首次额度。任务按每日、每月、悬赏排序，每日任务中签到优先，每次领取后复核额度。</small></div>
+      <small>优先签到，再按每日、每月、悬赏顺序领取。每领一笔都会重新检查任务状态。</small></div>
       <label class="check switch"><span>自动领取每日任务</span><input name="auto_daily" type="checkbox" ${checked(a.auto_daily)}></label>
       <label class="check switch checkin"><span>同时允许签到领取<small>需开启每日任务，领取时会完成签到</small></span><input name="auto_checkin" type="checkbox" ${checked(a.auto_checkin)}></label>
       <label class="check switch"><span>自动领取每月任务</span><input name="auto_monthly" type="checkbox" ${checked(a.auto_monthly)}></label>
@@ -304,16 +321,16 @@ function clearSecrets() {
     field.value = "";
   }
 }
-function settings(form) {
+function settings(form, previous = {}) {
   return {
     label: form.get("label").trim(),
-    threshold: Number(form.get("threshold")),
+    threshold: form.has("threshold") ? Number(form.get("threshold")) : previous.threshold ?? 85,
     interval: Number(form.get("interval")),
     enabled: form.has("enabled"),
     auto_daily: form.has("auto_daily"),
     auto_monthly: form.has("auto_monthly"),
     auto_invite: form.has("auto_invite"),
-    follow_site: form.has("follow_site"),
+    follow_site: form.has("threshold") ? form.has("follow_site") : previous.follow_site ?? true,
     auto_checkin: form.has("auto_checkin"),
   };
 }
@@ -469,7 +486,7 @@ document.addEventListener("click", (e) => {
         ${a.has_password ? '<button type="button" class="link" data-do="forget">不再保存密码</button>' : ""}
         <button class="link danger" type="button" data-do="remove">移除账号</button></div>`,
         "保存设置",
-        (f) => act("", settings(f), "PUT"),
+        (f) => act("", settings(f, a), "PUT"),
       );
       break;
     case "forget":
@@ -521,7 +538,7 @@ document.addEventListener("click", (e) => {
       modal(
         "确认领取",
         `<p>${h(a.username)} · ${cats[t.category]}任务</p><h3>${h(t.title)}　<span class="reward">${h(t.amount)}</span></h3>
-        <p>${t.id === "checkin" ? "此操作将同时完成今日签到。" : t.category === "invite" ? "悬赏可能分次发放，本次实际额度以官网为准。" : ""}提交前会重新检查任务和实际用量。领取后，额度使用率可能下降，影响其他任务的领取。</p>`,
+        <p>${t.id === "checkin" ? "此操作将同时完成今日签到。" : t.category === "invite" ? "悬赏可能分次发放，本次实际额度以官网为准。" : ""}${a.snapshot.wallet ? "积分领取后可能先进入待发放队列，满足官网续领条件后按顺序到账。" : "提交前会重新检查任务和实际用量。领取后，额度使用率可能下降，影响其他任务的领取。"}</p>`,
         "确认领取",
         () => act("claim", { task: t.id, period: t.period }),
       );

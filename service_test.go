@@ -64,6 +64,10 @@ func (p *schedulePortal) ClaimInitial() (ClaimResult, error) {
 	return p.Claim(initialKey)
 }
 
+func (p *schedulePortal) EnableRenewal() (*Board, error) {
+	return nil, errors.New("unexpected wallet request")
+}
+
 func (p *schedulePortal) Claim(id string) (ClaimResult, error) {
 	p.steps = append(p.steps, id)
 	if p.onClaim != nil {

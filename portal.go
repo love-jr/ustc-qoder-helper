@@ -23,6 +23,7 @@ const (
 	callbackURL   = boardURL + "auth/callback"
 	oidcURL       = casOrigin + "/oidc/callback"
 	claimURL      = boardURL + "api/claim"
+	walletURL     = boardURL + "wallet"
 	formType      = "application/x-www-form-urlencoded"
 	maxPortalBody = 4 << 20
 )
@@ -166,7 +167,7 @@ func (s *campusSession) request(address, contentType, payload string) (campusRes
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
 	if method == http.MethodPost {
 		origin, referrer := casOrigin, s.referrer
-		if address == claimURL {
+		if address == claimURL || address == walletURL {
 			origin, referrer = worksOrigin, boardURL
 		}
 		req.Header.Set("Origin", origin)
@@ -350,6 +351,25 @@ func (s *campusSession) ReadBoard(refresh bool) (*Board, error) {
 	return board, nil
 }
 
+// Submit only to the fixed wallet endpoint. The form can redirect, but
+// only a fresh GET of the board confirms the setting and supplies new tokens.
+func (s *campusSession) EnableRenewal() (*Board, error) {
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(s.board))
+	if err != nil {
+		return nil, portalError("无法读取官网续领设置")
+	}
+	_, token := renewalSwitch(walletPanel(doc))
+	if token == "" {
+		return nil, portalError("未找到可用的自动续领开关")
+	}
+	s.board = ""
+	payload := url.Values{"action": {"enable"}, "csrf": {token}}
+	if _, err := s.request(walletURL, formType, payload.Encode()); err != nil {
+		return nil, portalError("自动续领开启结果未知，请重新同步核实")
+	}
+	return s.ReadBoard(true)
+}
+
 // Only explicit site refusals allow a later retry. Unknown results must
 // keep the pending entry in the account's duplicate-submission guard.
 var claimRejections = map[string]string{
@@ -358,6 +378,8 @@ var claimRejections = map[string]string{
 	"task_already_claimed": "官网提示已经领过",
 	"checked_in_today":     "今天已签到",
 	"slots_gone":           "今日名额已用尽",
+	"wallet_paused":        "官网已暂停额度发放",
+	"grant_pending":        "上一笔额度正在确认到账，请稍后再试",
 	"qoder_error":          "官网发放失败，额度未改变",
 	"qoder_unavailable":    "额度服务暂时不可用",
 	"person_cap":           "已达到个人额度上限",
@@ -394,7 +416,7 @@ func (s *campusSession) Claim(id string) (ClaimResult, error) {
 	if form.Length() != 1 {
 		return ClaimResult{}, portalError("领取表单已变更，请刷新")
 	}
-	token := claimToken(form)
+	token := submitToken(form)
 	if token == "" {
 		return ClaimResult{}, portalError("领取入口不可用，请刷新")
 	}
@@ -425,7 +447,12 @@ func (s *campusSession) submitClaim(id, token string) (ClaimResult, error) {
 		if len(amount) <= 9 {
 			n, _ = strconv.ParseUint(amount, 10, 32)
 		}
-		return ClaimResult{OK: true, Amount: int64(n)}, nil
+		out := ClaimResult{OK: true, Amount: int64(n)}
+		switch result.Reason {
+		case "saved", "sold_out":
+			out.Outcome = result.Reason
+		}
+		return out, nil
 	}
 	if reason, ok := claimRejections[result.Reason]; !*result.OK && ok {
 		return ClaimResult{Reason: reason}, nil

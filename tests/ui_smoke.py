@@ -231,6 +231,43 @@ def smoke(browser):
     expect(page.locator(".meter .chip")).to_contain_text("还差 1,250 积分")
     assert changes[-1] == "/api/accounts/first/claim-initial"
     expect(page.locator("main [data-do=claim]")).to_have_count(0)
+
+    account.update(threshold=92.5, follow_site=False)
+    snapshot["quota"].update(mode="rounded", used=None, total=None, rate="60.0", met=None, gap=None, site_threshold=85)
+    snapshot["wallet"] = {
+        "available": "1,999", "pending": "8,000", "auto_renew": True,
+        "next_amount": "2,000", "next_expiry": "2027 年 1 月 11 日 00:00 到期",
+        "conditions": "席位已用 ≥ 2,700 · 总使用率 ≥ 85% · 可用额度 ≤ 300",
+    }
+    snapshot["tasks"][0].update(id="checkin", title="每日签到", amount="", description="", status="今日未签到",
+                                reason="", done=False, can_claim=True)
+    for task in snapshot["tasks"][1:]:
+        task.update(reason="", claimed=True)
+    for width in (360, 840, 1366):
+        page.set_viewport_size({"width": width, "height": 820})
+        page.reload()
+        expect(page.locator(".meter")).to_contain_text("自动续领已开启")
+        expect(page.locator(".meter")).to_contain_text("待发放 8,000")
+        expect(page.locator(".meter")).not_to_contain_text("任务阈值")
+        expect(page.locator(".wallet-info")).to_contain_text("下一笔 2,000 积分")
+        expect(page.locator(".wallet-info")).to_contain_text("可用额度 ≤ 300")
+        expect(page.locator(".notice")).to_have_count(0)
+        no_overflow()
+        page.click("main [data-do=claim]")
+        expect(page.locator("dialog")).to_contain_text("待发放队列")
+        no_overflow()
+        page.keyboard.press("Escape")
+    settings.click()
+    expect(page.locator('dialog [name="threshold"]')).to_have_count(0)
+    submit.click()
+    expect(page.locator("dialog")).not_to_be_visible()
+    assert account["threshold"] == 92.5 and not account["follow_site"]
+    snapshot["tasks"][0].update(claimed=True, done=True, can_claim=False, status="今日已签到")
+    snapshot["wallet"].update(auto_renew=None)
+    page.reload()
+    expect(page.locator(".wallet-info .warning")).to_contain_text("下次同步")
+    expect(page.locator(".task").first).to_contain_text("今日已签到")
+    expect(page.locator("main [data-do=claim]")).to_have_count(0)
     assert not errors
     page.close()
 

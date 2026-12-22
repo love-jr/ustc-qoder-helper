@@ -19,6 +19,7 @@ import (
 // for each request and after every claim, using the current account settings.
 type Board struct {
 	Quota   Quota         `json:"quota"`
+	Wallet  *Wallet       `json:"wallet,omitempty"`
 	Initial *InitialGrant `json:"initial,omitempty"`
 	Tasks   []Task        `json:"tasks"`
 }
@@ -132,7 +133,7 @@ func groupCategory(group *goquery.Selection) string {
 
 // Use the same form checks when displaying eligibility and just before POST.
 // The token stays in the campus session and never enters the snapshot.
-func claimToken(form *goquery.Selection) string {
+func submitToken(form *goquery.Selection) string {
 	button := form.Find("button[type=submit], button:not([type])").First()
 	_, disabled := button.Attr("disabled")
 	if button.Length() == 0 || disabled || strings.EqualFold(button.AttrOr("aria-disabled", ""), "true") ||
@@ -197,7 +198,7 @@ func readInitial(doc *goquery.Document) (*InitialGrant, string) {
 	if panel.Length() == 0 || panel.HasClass("next") && !panel.HasClass("go") {
 		return g, ""
 	}
-	token := claimToken(form)
+	token := submitToken(form)
 	if token != "" {
 		g.CanClaim, g.Reason = true, ""
 	}
@@ -240,6 +241,15 @@ func parseBoard(body string, now time.Time) (*Board, error) {
 	initial, _ := readInitial(doc)
 	board := &Board{Quota: parseQuota(doc), Initial: initial, Tasks: []Task{}}
 	seen := make(map[string]bool)
+	panel := walletPanel(doc)
+	if panel.Length() == 1 {
+		board.Wallet = readWallet(panel)
+		slot := panel.Find(".w-checkin")
+		if slot.Length() == 1 && slot.Find("form").Length() == 0 && boardText(slot) == "今日已签到" {
+			board.Tasks = append(board.Tasks, walletCheckin(now, true))
+			seen["checkin"] = true
+		}
+	}
 	group := "other"
 	for _, form := range doc.Find(".group, form[data-task]").EachIter() {
 		if form.HasClass("group") {
@@ -254,6 +264,12 @@ func parseBoard(body string, now time.Time) (*Board, error) {
 			return nil, errors.New("发现重复的任务编号，请在官网核对任务")
 		}
 		seen[id] = true
+		if id == "checkin" && board.Wallet != nil && panel.Find(".w-checkin").HasSelection(form).Length() != 0 {
+			t := walletCheckin(now, false)
+			t.Enabled = submitToken(form) != ""
+			board.Tasks = append(board.Tasks, t)
+			continue
+		}
 		const heading = "h2, h3, h4, h5, h6, [role=heading]"
 		card := formContainer(form, func(row *goquery.Selection) bool { return row.Find(heading).Length() != 0 })
 		title := card.Find(heading).First()
@@ -293,10 +309,10 @@ func parseBoard(body string, now time.Time) (*Board, error) {
 			Why:         boardClip(taskReason(card, status), 260),
 			Done:        done,
 			Claimed:     claimed,
-			Enabled:     claimToken(form) != "",
+			Enabled:     submitToken(form) != "",
 		})
 	}
-	if len(board.Tasks) == 0 && initial == nil {
+	if len(board.Tasks) == 0 && initial == nil && board.Wallet == nil {
 		return nil, errors.New("未读到任务卡片，请在官网检查席位、页面或登录状态")
 	}
 	return board, nil
@@ -403,7 +419,9 @@ func personalFigures(doc *goquery.Document) figures {
 func parseQuota(doc *goquery.Document) Quota {
 	q := Quota{Mode: "unknown"}
 	f := personalFigures(doc)
-	current := f.rate
+	rate, limit := walletUsage(doc)
+	current := cmp.Or(f.rate, rate)
+	f.limit = cmp.Or(f.limit, limit)
 	used, total := readQuotaPair(current)
 	// Only these two personal balances can be combined. Never use pool totals.
 	if used == nil {
@@ -506,7 +524,14 @@ func assess(board *Board, threshold float64, guards map[string]Guard, followSite
 	if board == nil {
 		return nil
 	}
-	q := evaluateQuota(board.Quota, threshold, followSite)
+	// A wallet accepts eligible rewards now. Usage only affects when the
+	// portal pays them out, and is not a task threshold or a local setting.
+	q := board.Quota
+	if board.Wallet == nil {
+		q = evaluateQuota(q, threshold, followSite)
+	} else if q.SiteThreshold != nil {
+		q.Threshold = *q.SiteThreshold
+	}
 	var initial *InitialGrant
 	if board.Initial != nil {
 		g := *board.Initial
@@ -540,7 +565,7 @@ func assess(board *Board, threshold float64, guards map[string]Guard, followSite
 			t.Reason = "需先领取首次额度"
 		case !checkin && (t.Done == nil || !*t.Done):
 			t.Reason = cmp.Or(t.Why, t.Status, "无法确认任务完成情况")
-		case q.Met == nil || !*q.Met:
+		case board.Wallet == nil && (q.Met == nil || !*q.Met):
 			t.Reason = q.Reason
 		case !t.Enabled:
 			t.Reason = cmp.Or(t.Why, "官网当前未开放领取")
@@ -549,5 +574,5 @@ func assess(board *Board, threshold float64, guards map[string]Guard, followSite
 		}
 		t.CanClaim = t.Reason == ""
 	}
-	return &Board{Quota: q, Initial: initial, Tasks: tasks}
+	return &Board{Quota: q, Wallet: board.Wallet, Initial: initial, Tasks: tasks}
 }
