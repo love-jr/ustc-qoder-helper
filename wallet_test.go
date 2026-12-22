@@ -100,6 +100,76 @@ func TestWalletCheckin(t *testing.T) {
 	}
 }
 
+func TestWalletUnsignedCheckinFormsCollapseToOneTask(t *testing.T) {
+	walletForm := `<form data-task="checkin"><input type="hidden" name="csrf" value="wallet-token">
+		<button type="submit">今日签到</button></form>`
+	card := `<div class="task ready" data-cat="daily"><h3>每日签到<span class="amt">+2,000</span></h3>
+		<p class="desc">每天签到一次</p><span class="tag">今天还没签到</span>
+		<form data-task="checkin" data-checkin><input type="hidden" name="csrf" value="card-token">
+		<button type="submit">签到领取</button></form></div>`
+	b := assess(boardFixture(t, walletPage(walletForm)+card, ""), 85, nil, true, boardTime)
+	var checkins []Task
+	for _, task := range b.Tasks {
+		if task.ID == "checkin" {
+			checkins = append(checkins, task)
+		}
+	}
+	if len(checkins) != 1 {
+		t.Fatalf("expected one check-in task, got %d", len(checkins))
+	}
+	task := checkins[0]
+	if task.Title != "每日签到" || task.Done == nil || *task.Done || task.Claimed || !task.CanClaim || !task.Enabled {
+		t.Fatalf("unexpected check-in task: %+v", task)
+	}
+}
+
+func TestClaimAcceptsSecondCheckinFormWithSameToken(t *testing.T) {
+	walletForm := `<form data-task="checkin"><input type="hidden" name="csrf" value="same-token">
+		<button type="submit">今日签到</button></form>`
+	card := `<div class="task ready" data-cat="daily"><h3>每日签到<span class="amt">+2,000</span></h3>
+		<p class="tag">今天还没签到</p><form data-task="checkin" data-checkin>
+		<input type="hidden" name="csrf" value="same-token"><button type="submit">签到领取</button></form></div>`
+	page := walletPage(walletForm) + card
+	for _, forms := range []string{page, strings.Replace(page, `value="same-token"`, `value="other-token"`, 1)} {
+		posts := 0
+		s := mockPortal(t, Storage{}, func(req *http.Request) (*http.Response, error) {
+			if req.Method != http.MethodPost || req.URL.String() != claimURL {
+				t.Fatal("unexpected request")
+			}
+			posts++
+			if req.PostFormValue("task_id") != "checkin" || req.PostFormValue("csrf") != "same-token" {
+				t.Fatal("invalid claim payload")
+			}
+			return campusReply(200, `{"ok":true,"amount":2000,"reason":"saved"}`), nil
+		})
+		s.board = forms
+		result, err := s.Claim("checkin")
+		if forms == page {
+			if err != nil || !result.OK || result.Amount != 2000 || posts != 1 {
+				t.Fatalf("expected one claim with the shared token: err=%v result=%+v posts=%d", err, result, posts)
+			}
+		} else if err == nil || posts != 0 {
+			t.Fatal("conflicting tokens must be rejected before submitting")
+		}
+	}
+}
+
+func TestWalletSignedCheckinPrefersExplicitCard(t *testing.T) {
+	card := `<details class="done"><div class="task" data-cat="daily"><h3>每日签到<span class="amt">+2,000</span></h3>
+		<p class="desc">每天签到一次</p><span class="tag ok">今日已签到</span>
+		<form data-task="checkin"><input type="hidden" name="csrf" value="card-token">
+		<button type="submit" disabled>已签到</button></form></div></details>`
+	b := boardFixture(t, walletPage("<b>今日已签到</b>"), card)
+	if len(b.Tasks) != 1 {
+		t.Fatalf("expected one check-in task, got %d", len(b.Tasks))
+	}
+	task := b.Tasks[0]
+	if task.ID != "checkin" || task.Title != "每日签到" || task.Done == nil || !*task.Done ||
+		!task.Claimed || task.CanClaim || task.Enabled {
+		t.Fatalf("unexpected explicit check-in card: %+v", task)
+	}
+}
+
 func TestWalletEligibilityIndependentOfPayout(t *testing.T) {
 	cards := boardCard("wifi", "monthly", "已完成") + boardCard("card", "daily", "今日未完成") +
 		boardCard("pending", "monthly", "本周期已领取")

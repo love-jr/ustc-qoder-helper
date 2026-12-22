@@ -410,13 +410,30 @@ func (s *campusSession) Claim(id string) (ClaimResult, error) {
 	if initial, _ := readInitial(doc); initial != nil {
 		return ClaimResult{}, portalError("需先领取首次额度")
 	}
-	form := doc.Find("form[data-task]").FilterFunction(func(_ int, f *goquery.Selection) bool {
+	forms := doc.Find("form[data-task]").FilterFunction(func(_ int, f *goquery.Selection) bool {
 		return f.AttrOr("data-task", "") == id
 	})
-	if form.Length() != 1 {
+	var token string
+	switch {
+	case forms.Length() == 1:
+		token = submitToken(forms.First())
+	case forms.Length() > 1 && id == "checkin":
+		// The wallet balance and the task card can both offer the daily
+		// check-in. The site submits it once; accept the second entry only
+		// when every enabled form carries the same token.
+		for _, f := range forms.EachIter() {
+			next := submitToken(f)
+			if next == "" {
+				continue
+			}
+			if token != "" && token != next {
+				return ClaimResult{}, portalError("领取表单已变更，请刷新")
+			}
+			token = next
+		}
+	default:
 		return ClaimResult{}, portalError("领取表单已变更，请刷新")
 	}
-	token := submitToken(form)
 	if token == "" {
 		return ClaimResult{}, portalError("领取入口不可用，请刷新")
 	}

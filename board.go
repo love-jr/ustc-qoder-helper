@@ -245,10 +245,22 @@ func parseBoard(body string, now time.Time) (*Board, error) {
 	if panel.Length() == 1 {
 		board.Wallet = readWallet(panel)
 		slot := panel.Find(".w-checkin")
-		if slot.Length() == 1 && slot.Find("form").Length() == 0 && boardText(slot) == "今日已签到" {
+		if slot.Length() == 1 && slot.Find("form").Length() == 0 && boardText(slot) == "今日已签到" &&
+			doc.Find(`form[data-task="checkin"]`).Length() == 0 {
 			board.Tasks = append(board.Tasks, walletCheckin(now, true))
 			seen["checkin"] = true
 		}
+	}
+	// The daily check-in can appear both beside the wallet balance and as a
+	// task card. The site treats them as one reward, so parse the card and use
+	// the wallet entry only as a fallback when no card is present.
+	walletSlot := panel.Find(".w-checkin")
+	hasCheckinCard := doc.Find(`form[data-task="checkin"]`).FilterFunction(func(_ int, form *goquery.Selection) bool {
+		return walletSlot.HasSelection(form).Length() == 0
+	}).Length() != 0
+	walletCheckinToken := ""
+	if hasCheckinCard {
+		walletCheckinToken = submitToken(walletSlot.Find(`form[data-task="checkin"]`).First())
 	}
 	group := "other"
 	for _, form := range doc.Find(".group, form[data-task]").EachIter() {
@@ -258,6 +270,9 @@ func parseBoard(body string, now time.Time) (*Board, error) {
 		}
 		id := form.AttrOr("data-task", "")
 		if !boardID.MatchString(id) {
+			continue
+		}
+		if id == "checkin" && hasCheckinCard && walletSlot.HasSelection(form).Length() != 0 {
 			continue
 		}
 		if seen[id] {
@@ -309,7 +324,7 @@ func parseBoard(body string, now time.Time) (*Board, error) {
 			Why:         boardClip(taskReason(card, status), 260),
 			Done:        done,
 			Claimed:     claimed,
-			Enabled:     submitToken(form) != "",
+			Enabled:     submitToken(form) != "" || id == "checkin" && walletCheckinToken != "",
 		})
 	}
 	if len(board.Tasks) == 0 && initial == nil && board.Wallet == nil {
